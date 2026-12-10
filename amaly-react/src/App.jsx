@@ -1,5 +1,7 @@
 import {AccountTools,Grades,useGrades} from "./Grades";
 import Books from "./Books";
+import WorkspaceHeader from "./WorkspaceHeader";
+import { api } from "./Auth";
 import React, { useEffect, useRef, useState } from "react";
 import { assignment, studentSubjects } from "./curriculum";
 import { Courses } from "./courses";
@@ -57,6 +59,27 @@ export default function App({ initialProfile, onLogout }) {
   const [profile, setProfile, storageError] = useProfile(initialProfile);
   const grades=useGrades();
   const [page, setPage] = useState(currentPage);
+  const [paths, setPaths] = useState(null);
+  const [pathError, setPathError] = useState("");
+  useEffect(() => {
+    let active = true;
+    let request = 0;
+    async function load() {
+      const revision = ++request;
+      try {
+        const data = await api("student-paths");
+        if (active && revision === request) {
+          setPaths(data.paths);
+          setPathError("");
+        }
+      } catch (error) {
+        if (active && revision === request) setPathError(error.message);
+      }
+    }
+    load();
+    window.addEventListener("focus", load);
+    return () => { active = false; window.removeEventListener("focus", load); };
+  }, [page === "courses"]);
   const [selectedCourse, setSelectedCourse] = useState(null);
   const [filter, setFilter] = useState("Tout");
   const [kind, setKind] = useState("all");
@@ -112,13 +135,14 @@ export default function App({ initialProfile, onLogout }) {
     setFilter(value);
     setKind("all");
   }, onOpen };
-  return <><header><div className="shell"><a href="#home" className="brand" onClick={(e) => {
-    e.preventDefault();
-    navigate("home");
-  }}><span>✳</span> AMALY <small>أملي</small></a><nav aria-label="Navigation principale">{[["home", "Accueil"], ["courses", "Mes cours"], ["library", "Explorer"], ["planning", "Mon planning"], ["grades","Mes notes"]].map(([id, label]) => <button key={id} data-page={id} className={(page === id || page==="books" && id==="library") ? "active" : ""} aria-current={(page === id || page==="books" && id==="library") ? "page" : void 0} onClick={() => id === "library" ? chooseKind("all") : navigate(id)}>{label}</button>)}</nav><AccountTools name={initialProfile.name} grades={grades} navigate={navigate} onLogout={onLogout} profile={()=>setModal({type:"profile"})}/></div></header>
+  return <><WorkspaceHeader page={page}
+    pages={[["home", "Accueil"], ["courses", "Mes cours"], ["library", "Explorer"], ["planning", "Mon planning"], ["grades", "Mes notes"]]}
+    navigate={id => id === "library" ? chooseKind("all") : navigate(id)}>
+    <AccountTools name={initialProfile.name} grades={grades} navigate={navigate} onLogout={onLogout} profile={()=>setModal({type:"profile"})}/>
+  </WorkspaceHeader>
  <main className="shell"><div className="topline"><span>Un petit pas aujourd’hui, plein de possibles demain.</span><span className="assigned-level"><b>{assignment.level}</b><small>Niveau attribué par l’école</small></span></div>
  {storageError && <p className="notice" role="alert">Sauvegarde impossible. Vérifie ta connexion au site avant de quitter.</p>}
- {page === "home" ? <Home onResumeCourse={resumeCourse} profile={profile} catalog={catalog} onNavigate={navigate} onKind={chooseKind} onEnergy={chooseEnergy} onOpen={onOpen} onChat={() => setModal({ type: "chat" })} /> : page === "courses" ? <Courses profile={profile} selectedId={selectedCourse} onSelect={selectCourse} onQuizPassed={updateCourseTracking} /> : page === "library" ? <Library catalog={catalog} onNavigate={navigate} /> : page === "books" ? <Books onNavigate={navigate} /> : page==="grades" ? <Grades grades={grades}/> : <Planning profile={profile} onOpen={onOpen} onPostpone={(index) => {
+ {page === "home" ? <Home paths={paths} onResumeCourse={resumeCourse} profile={profile} catalog={catalog} onNavigate={navigate} onKind={chooseKind} onEnergy={chooseEnergy} onOpen={onOpen} onChat={() => setModal({ type: "chat" })} /> : page === "courses" ? <Courses paths={paths} pathError={pathError} profile={profile} selectedId={selectedCourse} onSelect={selectCourse} onQuizPassed={updateCourseTracking} /> : page === "library" ? <Library catalog={catalog} onNavigate={navigate} /> : page === "books" ? <Books onNavigate={navigate} /> : page==="grades" ? <Grades grades={grades}/> : <Planning profile={profile} onOpen={onOpen} onPostpone={(index) => {
     setProfile((p) => ({ ...p, days: p.days.map((d, i) => i === index ? d + 1 : d) }));
     toast("Activité reportée. Ton avancée est conservée.");
   }} onReset={() => {

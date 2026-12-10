@@ -36,3 +36,7 @@
   .path-step {gap:.5rem; padding:.75rem}
   .path-step small {font-size:.7rem; padding:.15rem .3rem}
 }
+
+.path-media { display: block; max-width: 100%; max-height: 480px; margin-block: 1rem; }
+.path-lesson-text { white-space: pre-wrap; }
+.path-group-label { margin: 1rem 0 0; }

@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { api, QuizPanel } from "./Auth";
 import { assignment, studentSubjects } from "./curriculum";
 
-import { chapters, lessons, pathStepStates, quizThresholds } from "./path";
+import { chapters, pathStepStates, quizThresholds } from "./path";
 import "./path.css";
 const subjectIcons = {"math":"mathematiques","arabic":"arabe","french":"francais","science":"sciences","amazigh":"amazighe","islamic":"education-islamique","arts":"arts","sport":"sport"};
 
@@ -57,6 +57,11 @@ function Step({state,open,onClick,children}) {
 }
 function PathQuiz({ subjectId, stepId, kind, completed = false, onQuizPassed }) {
   const [questions, setQuestions] = useState(null);
+  const [version, setVersion] = useState("");
+  const [attempt, setAttempt] = useState(null);
+  const [retake, setRetake] = useState(null);
+  const [reload, setReload] = useState(0);
+  const [now, setNow] = useState(Date.now);
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -66,15 +71,30 @@ function PathQuiz({ subjectId, stepId, kind, completed = false, onQuizPassed }) 
   useEffect(() => {
     if (completed) return;
     let closed = false;
+    setError("");
     heading.current?.focus();
     const params = new URLSearchParams({ subjectId, stepId });
     api("path-quiz?" + params).then(data => {
-      if (!closed) setQuestions(data.questions);
+      if (closed) return;
+      setQuestions(data.questions ?? null);
+      setVersion(data.version ?? "");
+      setAttempt(data.attempt ?? null);
+      setRetake(data.retake ?? null);
+      setNow(Date.now());
+      if (data.questions) setResult(null);
     }).catch(e => {
       if (!closed) setError(e.message);
     });
     return () => { closed = true; };
-  }, [subjectId, stepId, completed]);
+  }, [subjectId, stepId, completed, reload]);
+  useEffect(() => {
+    if (!attempt || attempt.retryAt <= Date.now()) return;
+    const timer = setTimeout(() => {
+      setNow(Date.now());
+      setReload(value => value + 1);
+    }, attempt.retryAt - Date.now() + 50);
+    return () => clearTimeout(timer);
+  }, [attempt?.retryAt]);
 
   async function submit(event) {
     event.preventDefault();
@@ -83,9 +103,14 @@ function PathQuiz({ subjectId, stepId, kind, completed = false, onQuizPassed }) 
     setError("");
     setBusy(true);
     try {
-      const data = await api("path-quiz", { subjectId, stepId, answers });
+      const data = await api("path-quiz", { subjectId, stepId, version, answers });
       setResult(data);
       if (data.passed) onQuizPassed(subjectId, data.tracking);
+      else {
+        setNow(Date.now());
+        setAttempt(data.attempt);
+        setQuestions(null);
+      }
     } catch (e) {
       setError(e.message);
     } finally {
@@ -93,14 +118,27 @@ function PathQuiz({ subjectId, stepId, kind, completed = false, onQuizPassed }) 
     }
   }
 
+  const retryLocked = attempt && now < attempt.retryAt;
+  const displayedScore = result?.score ?? attempt?.score ?? retake?.previousScore;
   return <div className="path-quiz">
     <h3 ref={heading} tabIndex={-1}>{kind === "chapter" ? "Quiz de fin de chapitre" : "Quiz de fin de cours"}</h3>
-    <div role="status">{result
-      ? <p><strong>{result.score}/20</strong> · {result.passed ? "Quiz validé !" : "Quiz non validé."}</p>
+    <div role="status">{displayedScore !== undefined
+      ? <p><strong>{displayedScore.toLocaleString("fr-FR", {maximumFractionDigits:2})}/20</strong> · {result?.passed ? "Quiz validé !" : "Quiz non validé."}</p>
       : completed && <p>Quiz validé.</p>}</div>
     {error && <p role="alert">{error}</p>}
-    {!completed && !questions && !error && <p role="status">Chargement du quiz…</p>}
-    {questions && !completed && !result?.passed && <form onSubmit={submit}>
+    {attempt && <>
+      <p>{retryLocked ? "Tu peux reprendre le quiz à partir du " +
+        new Date(attempt.retryAt).toLocaleString("fr-FR", {dateStyle:"long", timeStyle:"short"}) + "."
+        : "Ton professeur prépare un nouveau quiz de reprise."}</p>
+      <button className="btn primary" disabled aria-label="Prendre un autre quiz">Prendre un autre quiz</button>
+      {!retryLocked && <button className="btn" onClick={() => setReload(value => value + 1)}>Actualiser</button>}
+    </>}
+    {retake && <>
+      <p>Ton nouveau quiz est prêt.</p>
+      <button className="btn primary" onClick={() => setRetake(null)}>Prendre un autre quiz</button>
+    </>}
+    {!completed && !questions && !error && !attempt && <p role="status">Chargement du quiz…</p>}
+    {questions && !completed && !result?.passed && !attempt && !retake && <form key={version} onSubmit={submit}>
       <p>Pour valider ce quiz, ta note doit dépasser {threshold}/20.</p>
       {questions.map(({ question, options }, index) => <fieldset key={question} disabled={busy}>
         <legend>{question}</legend>
@@ -113,22 +151,50 @@ function PathQuiz({ subjectId, stepId, kind, completed = false, onQuizPassed }) 
   </div>;
 }
 
-function CourseWindow({subject,profile,onQuizPassed,onBack}) {
+function CourseSupport({ subjectId, lesson }) {
+  const [published, setPublished] = useState(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    if (!lesson.group) return;
+    let active = true;
+    const params = new URLSearchParams({ subjectId, stepId:lesson.id });
+    api("student-lesson?" + params).then(data => {
+      if (active) setPublished(data.lesson);
+    }).catch(e => {
+      if (active) setError(e.message);
+    });
+    return () => { active = false; };
+  }, [subjectId, lesson.id, lesson.group]);
+  if (lesson.group && !published) return error ? <p role="alert">{error}</p> : <p role="status">Chargement du cours…</p>;
+  const { pdf, image, video } = published?.resources ?? {};
+  return <>
+    {!published && <a href={"/supports/"+lesson.id+".pdf"} target="_blank" rel="noreferrer">Ouvrir le support PDF ↗</a>}
+    {pdf && <a href={pdf.url} target="_blank" rel="noreferrer">Ouvrir le support PDF ↗</a>}
+    {image && <img className="path-media" src={image.url} alt={"Support du cours : " + lesson.title}/>}
+    {video && <video className="path-media" src={video.url} controls preload="metadata" aria-label={"Vidéo : " + lesson.title}/>}
+    {published?.text && <p className="path-lesson-text">{published.text}</p>}
+    {lesson.exercise && <><h3>Exercice</h3><p>{lesson.exercise}</p></>}
+  </>;
+}
+
+function CourseWindow({subject,profile,curriculum,onQuizPassed,onBack}) {
   const [expanded,setExpanded]=useState(null), [lessonId,setLesson]=useState(null), [quizId,setQuiz]=useState(null);
-  const states=pathStepStates(profile.courseTracking?.[subject.id]);
+  const states=pathStepStates(profile.courseTracking?.[subject.id], curriculum);
   return <div className="course-detail"><button className="text-link course-back" onClick={onBack}>← Retour à mes cours</button>
-    <h1>{subject.name}</h1><p>Parcours de découverte · Supports et exercices d’exemple</p>
-    <CourseProgress subject={subject} profile={profile}/>
-    {chapters.map((chapter,i)=>{
+    <h1>{subject.name}</h1>
+    <CourseProgress subject={subject} profile={profile} curriculum={curriculum}/>
+    {curriculum.map((chapter,i)=>{
       const chapterQuiz=states[chapter.id];
       const state=chapter.lessons.some(lesson=>states[lesson.id]==="current")?"current":chapterQuiz;
-      const open=expanded===i && state!=="locked";
-      return <section key={chapter.id}><Step state={state} open={open} onClick={()=>{setExpanded(open?null:i);setLesson(null);setQuiz(null);}}>Chapitre {i+1} · {chapter.title}</Step>
+      const open=expanded===chapter.id && state!=="locked";
+      return <section key={chapter.id}><Step state={state} open={open} onClick={()=>{setExpanded(open?null:chapter.id);setLesson(null);setQuiz(null);}}>Chapitre {i+1} · {chapter.title}</Step>
       {open && <div className="path-lessons">{chapter.lessons.map((l,j)=>{
         const status=states[l.id];
         const show=lessonId===l.id && status!=="locked";
-        return <div key={l.id}><Step state={status} open={show} onClick={()=>{setLesson(show?null:l.id);setQuiz(null);}}>Cours {j+1} · {l.title}</Step>
-          {show && <div className="path-content"><a href={"/supports/"+l.id+".pdf"} target="_blank" rel="noreferrer">Ouvrir le support PDF ↗</a><h3>Exercice</h3><p>{l.exercise}</p>
+        return <div key={l.id}>
+          {l.group && l.group!==chapter.lessons[j-1]?.group && <h3 className="path-group-label">Étape {l.group}</h3>}
+          <Step state={status} open={show} onClick={()=>{setLesson(show?null:l.id);setQuiz(null);}}>Cours {j+1} · {l.title}</Step>
+          {show && <div className="path-content"><CourseSupport subjectId={subject.id} lesson={l}/>
           {quizId===l.id ? <PathQuiz subjectId={subject.id} stepId={l.id} kind="lesson" onQuizPassed={onQuizPassed}/>
             : status==="current" && <button className="btn primary" onClick={()=>setQuiz(l.id)}>Marquer comme terminé</button>}</div>}</div>;
       })}
@@ -140,26 +206,31 @@ function CourseWindow({subject,profile,onQuizPassed,onBack}) {
     })}</div>;
 }
 
-export function Courses({ profile, selectedId, onSelect, onQuizPassed }) {
+export function Courses({ paths, pathError, profile, selectedId, onSelect, onQuizPassed }) {
   const [filter, setFilter] = useState("all");
   const selected = studentSubjects.find(subject => subject.id === selectedId);
   const returnTo = useRef(null);
   const shown = studentSubjects.filter(subject => filter === "all" || subject.id === filter);
-  if (selected) return <section id="courses"><CourseWindow key={selected.id} subject={selected} profile={profile} onQuizPassed={onQuizPassed} onBack={() => { onSelect(null); requestAnimationFrame(() => document.getElementById(returnTo.current)?.focus()); }} /></section>;
+  if (!paths) return <section id="courses"><h1>Mes cours</h1>
+    {pathError ? <p role="alert">{pathError}</p> : <p role="status">Chargement de tes cours…</p>}
+  </section>;
+  const lessonCount = Object.values(paths).reduce((total, curriculum) =>
+    total + curriculum.reduce((count, chapter) => count + chapter.lessons.length, 0), 0);
+  if (selected) return <section id="courses"><CourseWindow key={selected.id} subject={selected} profile={profile} curriculum={paths[selected.id] ?? chapters} onQuizPassed={onQuizPassed} onBack={() => { onSelect(null); requestAnimationFrame(() => document.getElementById(returnTo.current)?.focus()); }} /></section>;
   return <section id="courses" className="courses-page">
-    <div className="semester-hero"><div><p className="eyebrow">MON ÉCOLE, À MON RYTHME</p><h1>Mes cours.<br /><span>Tout un monde à découvrir.</span></h1><p>Ton programme du semestre, préparé par ton professeur.<br />Un endroit pour retrouver chaque cours, tranquillement.</p><div className="semester-badges"><span>{assignment.level}</span><span>Semestre {assignment.semester}</span></div></div><div className="semester-note"><span className="note-pin" aria-hidden="true">✳</span><span className="eyebrow">MON CARNET DE CLASSE</span><h2>Le début d’une<br />belle aventure.</h2><p>Retrouve tes chapitres et tes exercices.</p><div><b>{lessons.length * studentSubjects.length}</b> cours de découverte · {studentSubjects.length} matières</div></div></div>
+    <div className="semester-hero"><div><p className="eyebrow">MON ÉCOLE, À MON RYTHME</p><h1>Mes cours.<br /><span>Tout un monde à découvrir.</span></h1><p>Ton programme du semestre, préparé par ton professeur.<br />Un endroit pour retrouver chaque cours, tranquillement.</p><div className="semester-badges"><span>{assignment.level}</span><span>Semestre {assignment.semester}</span></div></div><div className="semester-note"><span className="note-pin" aria-hidden="true">✳</span><span className="eyebrow">MON CARNET DE CLASSE</span><h2>Le début d’une<br />belle aventure.</h2><p>Retrouve tes chapitres et tes exercices.</p><div><b>{lessonCount}</b> cours · {studentSubjects.length} matières</div></div></div>
     <div className="course-toolbar"><div><span className="eyebrow">LES MATIÈRES DE TON SEMESTRE</span><h2>On ouvre quel cahier ?</h2></div></div>
     <div className="subject-filters" aria-label="Filtrer les matières"><button className={`chip ${filter === "all" ? "selected" : ""}`} aria-pressed={filter === "all"} onClick={() => setFilter("all")}>Toutes les matières</button>{studentSubjects.map(subject => <button key={subject.id} className={`chip ${filter === subject.id ? "selected" : ""}`} aria-pressed={filter === subject.id} onClick={() => setFilter(subject.id)}>{subject.name}</button>)}</div>
     <p className="course-count" role="status">{shown.length} espace{shown.length > 1 ? "s" : ""} de matière</p>
-    <div className="course-grid">{shown.map(subject => <article className="course-card" key={subject.id}><div className="window-bar"><span className="window-dots" aria-hidden="true">● ● ●</span><span>SEMESTRE {assignment.semester}</span><span aria-hidden="true">↗</span></div><div className="course-thumbnail" style={{background:subject.color}}><CourseArt subject={subject} /><span className="course-coming">Découverte</span></div><div className="course-card-body"><h3>{subject.name}</h3><p>Ouvre les chapitres pour retrouver les supports et les exercices.</p><CourseProgress subject={subject} profile={profile} /><div className="resource-labels"><span>▤ PDF</span><span>✎ Exercices</span></div><button id={`open-${subject.id}`} aria-label={`Ouvrir l’espace ${subject.name}`} onClick={() => { returnTo.current = `open-${subject.id}`; onSelect(subject.id); window.scrollTo({ top: 0, behavior: "instant" }); }}>Ouvrir l’espace <span aria-hidden="true">↗</span></button></div></article>)}</div>
+    <div className="course-grid">{shown.map(subject => <article className="course-card" key={subject.id}><div className="window-bar"><span className="window-dots" aria-hidden="true">● ● ●</span><span>SEMESTRE {assignment.semester}</span><span aria-hidden="true">↗</span></div><div className="course-thumbnail" style={{background:subject.color}}><CourseArt subject={subject} /><span className="course-coming">Découverte</span></div><div className="course-card-body"><h3>{subject.name}</h3><p>Ouvre les chapitres pour retrouver les supports et les exercices.</p><CourseProgress subject={subject} profile={profile} curriculum={paths[subject.id]} /><div className="resource-labels"><span>▤ PDF</span><span>✎ Exercices</span></div><button id={`open-${subject.id}`} aria-label={`Ouvrir l’espace ${subject.name}`} onClick={() => { returnTo.current = `open-${subject.id}`; onSelect(subject.id); window.scrollTo({ top: 0, behavior: "instant" }); }}>Ouvrir l’espace <span aria-hidden="true">↗</span></button></div></article>)}</div>
     <QuizPanel /><p className="course-footnote">♡ Ces espaces sont prêts à accueillir tes cours. Ton niveau et ton programme sont attribués par l’équipe pédagogique.</p>
     
   </section>;
 }
 
 // La consultation seule ne valide pas une ressource pédagogique.
-export function CourseProgress({ subject, profile }) {
-  const available = lessons;
+export function CourseProgress({ subject, profile, curriculum = chapters }) {
+  const available = curriculum.flatMap(chapter => chapter.lessons);
   const completed = profile.courseTracking?.[subject.id]?.completedLessons || [];
   const done = available.filter(l => completed.includes(l.id)).length;
   const percent = available.length ? Math.round(done / available.length * 100) : 0;

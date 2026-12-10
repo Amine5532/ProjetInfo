@@ -1,0 +1,43 @@
+main.shell.teacher-space { padding-block: 2rem 4rem; }
+.teacher-hero { grid-template-columns: minmax(0,1fr) minmax(0,.8fr); align-items: center; margin-bottom: 2rem; }
+.teacher-hero img { display: block; width: 100%; height: auto; max-height: 300px; }
+.teacher-hero .btn { margin-top: .8rem; }
+.teacher-shortcuts { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 1rem; }
+.teacher-shortcuts .path-step { margin-top: 0; }
+.teacher-shortcuts .path-step > span:last-child { margin-inline-start: auto; }
+.teacher-section-title { display: block; margin-bottom: 1.15rem; }
+.teacher-section-title p { max-width: 58ch; }
+.teacher-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; }
+.teacher-toolbar select { border: var(--line); border-radius: 7px; padding: .55rem; font: inherit; max-width: 100%; background: white; }
+.teacher-chapter-heading { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: end; gap: .6rem; }
+.teacher-order { display: flex; gap: .3rem; }
+.teacher-order .btn { padding: .7rem; }
+.teacher-planner .path-lessons { padding-top: .65rem; }
+.teacher-group { margin-top: 1rem; padding: .8rem; border: 1px solid var(--ink); border-radius: 10px; }
+.teacher-group h3 { margin: 0; }
+.teacher-group .path-step { margin-block: .55rem .25rem; }
+.teacher-editor > fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.teacher-editor > fieldset > label { margin-block: .8rem; }
+.teacher-attachments, .quiz-editor-question { min-width: 0; margin: 1rem 0; padding: .8rem; border: 1px solid var(--ink); border-radius: 8px; }
+.teacher-attachments legend, .quiz-editor-question legend { font-weight: 700; }
+.teacher-attachments > div + div, .quiz-editor-question > label + label { margin-top: .65rem; }
+.teacher-editor .teacher-checkbox { display: flex; flex-direction: row; align-items: center; }
+.teacher-editor .teacher-checkbox input { width: auto; }
+.teacher-quiz { padding-bottom: .6rem; }
+.teacher-quiz h3 { margin: 0; }
+.teacher-roster { list-style: none; padding: 0; }
+.teacher-roster li { display: flex; align-items: center; flex-wrap: wrap; gap: .7rem; padding: .6rem 0; border-bottom: 1px solid #d9d0e3; }
+.teacher-roster .tag { margin-inline-start: auto; }
+.teacher-evaluations { display: grid; gap: 1rem; }
+.teacher-failure { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: .5rem; padding: .7rem 0; }
+.teacher-failure p { margin: .25rem 0; }
+.teacher-failure .path-content { grid-column: 1 / -1; }
+@media (max-width: 620px) {
+  .teacher-hero, .teacher-shortcuts, .teacher-failure { grid-template-columns: 1fr; }
+  .teacher-hero img { max-height: 185px; }
+  .teacher-failure .btn { justify-self: start; }
+}
+
+.teacher-lesson-row { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: .6rem; align-items: center; }
+.teacher-group-picker { font-size: .85rem; white-space: nowrap; }
+.teacher-group-picker select { font: inherit; margin-inline-start: .25rem; }

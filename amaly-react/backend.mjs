@@ -1,7 +1,6 @@
 import {school} from './school.mjs';
 import {template, askOpenRouter} from './openrouter.mjs';
-import {pathSteps, pathStepStates, quizThresholds} from './src/path.js';
-import {quizQuestions, quizScore} from './path-quizzes.mjs';
+import {teaching, readTeachingBody} from './teaching.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
@@ -27,6 +26,7 @@ export default function backend(root) {
  db.exec('CREATE TABLE IF NOT EXISTS bookmarks(uid INTEGER, book INTEGER, n INTEGER, PRIMARY KEY(uid,book))');
  db.exec('CREATE TABLE IF NOT EXISTS school_grades(id INTEGER PRIMARY KEY, student INTEGER NOT NULL, teacher INTEGER NOT NULL, subject TEXT, title TEXT, score REAL CHECK(score BETWEEN 0 AND 20), feedback TEXT, created INTEGER, seen INTEGER DEFAULT 0); CREATE INDEX IF NOT EXISTS grades_by_student ON school_grades(student,id)');
  const schoolDB=school(db);
+ const coursework=teaching(db,schoolDB,config);
  const hash=(password,salt)=>scryptSync(password,salt,64);
  const count=()=>db.prepare('SELECT count(*) n FROM users').get().n;
  const safe=u=>({id:u.id,name:u.name,role:u.role,email:u.email,school:schoolDB.context(u)});
@@ -38,8 +38,8 @@ export default function backend(root) {
  const send=(status,data)=>{res.statusCode=status;res.end(JSON.stringify(data));};
  try {
  if(req.headers.origin && req.headers.origin!==`http://${req.headers.host}`)return send(403,{error:'Origine refusée.'});
- let body={};if(req.method==='POST'){let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>32000)return send(413,{error:'Message trop long.'});}body=JSON.parse(raw||'{}');}
  const route=req.url.split('?')[0];
+ let body={},files={};if(req.method==='POST'&&!route.startsWith('/api/teacher/')){let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>32000)return send(413,{error:'Message trop long.'});}body=JSON.parse(raw||'{}');}
  const token=(req.headers.cookie||'').match(/(?:^|; )amaly_session=([a-f0-9]+)/)?.[1];
  const user=token?db.prepare('SELECT u.* FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.token=? AND s.expires>?').get(token,Date.now()):null;
  if(route==='/api/me')return send(200,{user:user?safe(user):null,setup:count()===0});
@@ -96,29 +96,13 @@ export default function backend(root) {
   }
   return send(200,{profile});
  }
- if(route==='/api/path-quiz'){
-  if(user.role!=='student')return send(403,{error:'Fonction réservée aux élèves.'});
-  if(!['GET','POST'].includes(req.method))return send(405,{error:'Méthode refusée.'});
-  const params=new URLSearchParams(req.url.split('?')[1]);
-  const {subjectId,stepId}=req.method==='GET'?Object.fromEntries(params):body||{};
-  const step=pathSteps.find(({id})=>id===stepId);
-  if(!step||!schoolDB.context(user).subjects.some(({id})=>id===subjectId)){
-   return send(404,{error:'Quiz introuvable.'});
+ if (route.startsWith('/api/teacher/') || route.startsWith('/api/teaching-file/') ||
+     ['/api/path-quiz','/api/student-paths','/api/student-lesson'].includes(route)) {
+  if (route.startsWith('/api/teacher/') && req.method==='POST' && user.role==='teacher') {
+   try { ({body,files}=await readTeachingBody(req)); }
+   catch(error) { return send(error.status||400,{error:error.status?error.message:'Données du formulaire invalides.'}); }
   }
-  const profile=JSON.parse(user.profile)||{};
-  const tracking=profile.courseTracking?.[subjectId]||{};
-  if(pathStepStates(tracking)[stepId]!=='current'){
-   return send(409,{error:'Ce quiz n’est plus disponible. Recharge ton parcours.'});
-  }
-  if(req.method==='GET')return send(200,{questions:quizQuestions(stepId)});
-  const score=quizScore(stepId,body.answers);
-  if(score===null)return send(400,{error:'Réponds à toutes les questions du quiz.'});
-  const passed=score>quizThresholds[step.kind];
-  if(!passed)return send(200,{score,passed});
-  const completed=Array.isArray(tracking[step.field])?tracking[step.field]:[];
-  const updated={...tracking,[step.field]:[...completed,stepId]};
-  saveProfile(user.id,{...profile,courseTracking:{...profile.courseTracking,[subjectId]:updated}});
-  return send(200,{score,passed,tracking:updated});
+  return await coursework.handle({user,route,req,res,send,body:body||{},files});
  }
  if(route==='/api/courses'){
  if(req.method==='POST'){if(!['admin','teacher'].includes(user.role))return send(403,{error:'Accès professeur requis.'});if(!body.title||!body.content)return send(400,{error:'Titre et contenu requis.'});db.prepare('INSERT INTO courses(title,content,grade) VALUES(?,?,?)').run(String(body.title).slice(0,150),String(body.content).slice(0,15000),'CE2');}

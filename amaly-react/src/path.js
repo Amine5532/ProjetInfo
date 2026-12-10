@@ -7,17 +7,31 @@ export const chapters = [
 ];
 export const lessons = chapters.flatMap(chapter => chapter.lessons);
 export const quizThresholds = { lesson: 6, chapter: 9 };
-export const pathSteps = chapters.flatMap(chapter => [
-  ...chapter.lessons.map(lesson => ({ id: lesson.id, kind: "lesson", field: "completedLessons" })),
-  { id: chapter.id, kind: "chapter", field: "completedChapters" }
-]);
+export function stepsFor(curriculum) {
+  return curriculum.flatMap(chapter => [
+    ...chapter.lessons.map(lesson => ({ ...lesson, kind: "lesson", field: "completedLessons" })),
+    { id: chapter.id, title: chapter.title, kind: "chapter", field: "completedChapters" }
+  ]);
+}
 
-export function pathStepStates(tracking = {}) {
-  let nextFound = false;
-  return Object.fromEntries(pathSteps.map(({ id, field }) => {
-    if (nextFound) return [id, "locked"];
-    if (Array.isArray(tracking[field]) && tracking[field].includes(id)) return [id, "done"];
-    nextFound = true;
-    return [id, "current"];
-  }));
+export function pathStepStates(tracking = {}, curriculum = chapters) {
+  const lessonsDone = new Set(Array.isArray(tracking.completedLessons) ? tracking.completedLessons : []);
+  const chaptersDone = new Set(Array.isArray(tracking.completedChapters) ? tracking.completedChapters : []);
+  const states = {};
+  let chapterOpen = true;
+  for (const chapter of curriculum) {
+    const firstIncomplete = chapter.lessons.find(lesson => !lessonsDone.has(lesson.id));
+    const unlockedGroup = firstIncomplete
+      ? firstIncomplete.group ?? chapter.lessons.indexOf(firstIncomplete) + 1
+      : null;
+    chapter.lessons.forEach((lesson, i) => {
+      const group = lesson.group ?? i + 1;
+      states[lesson.id] = !chapterOpen ? "locked" : lessonsDone.has(lesson.id) ? "done"
+        : group === unlockedGroup ? "current" : "locked";
+    });
+    states[chapter.id] = !chapterOpen || firstIncomplete ? "locked"
+      : chaptersDone.has(chapter.id) ? "done" : "current";
+    chapterOpen = states[chapter.id] === "done";
+  }
+  return states;
 }

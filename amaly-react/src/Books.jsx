@@ -77,7 +77,7 @@ export default function Books({onNavigate}){
  <form key={n} onSubmit={e=>{e.preventDefault();page(Number(e.currentTarget.elements.num.value))}}><label>Page <input name="num" type="number" min="1" max={book.total} required defaultValue={n}/> / {book.total}</label> <button className="chip">Aller</button></form>
  <button className="btn primary" disabled={n===book.total} onClick={()=>page(n+1)}>Suivante →</button></div>{error&&<p role="alert">{error}</p>}</article></section>;
  const list=(all||[]).filter(b=>(shelf==="En lecture"?b.last:category(b)===shelf)&&(genre==="Tout"||genre===b.genre)&&norm(b.title+" "+b.author).includes(norm(q.trim())));
- return <section className="books"><button className="text-link" onClick={()=>onNavigate("library")}>← Explorer</button>
+ return <section className="books">{onNavigate && <button className="text-link" onClick={()=>onNavigate("library")}>← Explorer</button>}
  <div className="book-banner"><BooksIcon/><div><span className="eyebrow">LE COIN LECTURE</span><h1>Ma bibliothèque</h1><p>Choisis un livre. Ta page t’attendra ici.</p></div></div>
  <div className="book-tools">{[...sections,"En lecture"].map(t=><button className={"chip "+(shelf===t?"selected":"")} key={t} aria-pressed={shelf===t} onClick={()=>{change(t);filter("Tout");search("")}}>{t}</button>)}</div>
  {(shelf==="En lecture"||all?.some(b=>category(b)===shelf))&&<div className="book-search"><input type="search" aria-label="Titre ou auteur" placeholder="Cherche un titre ou un auteur…" value={q} onChange={e=>search(e.target.value)}/><select aria-label="Genre" value={genre} onChange={e=>filter(e.target.value)}>{["Tout",...new Set((all||[]).map(b=>b.genre))].map(g=><option key={g} value={g}>{g==="Tout"?"Tous les genres":g}</option>)}</select></div>}

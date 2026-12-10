@@ -46,5 +46,5 @@ export function school(db){
   }
   return {users,rooms:rooms(),subjects:catalog()};
  }
- return {info,room,context,validate,save,admin,canTeach:(u,id)=>u.role==='admin'||!!info(u.id).classes?.includes(info(id).classId)};
+ return {info,room,rooms,context,validate,save,admin,canTeach:(u,id)=>u.role==='admin'||!!info(u.id).classes?.includes(info(id).classId)};
 }

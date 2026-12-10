@@ -36,15 +36,14 @@ const quizzes = {
   ]
 };
 
-export function quizQuestions(stepId) {
-  return quizzes[stepId].map(([question, options]) => ({ question, options }));
+export function exampleQuiz(stepId) {
+  return quizzes[stepId].map(([question, options, answer]) => ({ question, options, answer }));
 }
 
-export function quizScore(stepId, answers) {
-  const questions = quizzes[stepId];
+export function quizScore(questions, answers) {
   if (!Array.isArray(answers) || answers.length !== questions.length ||
-      !questions.every(([, options], index) => Number.isInteger(answers[index]) &&
+      !questions.every(({ options }, index) => Number.isInteger(answers[index]) &&
         answers[index] >= 0 && answers[index] < options.length)) return null;
-  const correct = questions.filter(([, , answer], index) => answers[index] === answer).length;
+  const correct = questions.filter(({ answer }, index) => answers[index] === answer).length;
   return 20 * correct / questions.length;
 }
