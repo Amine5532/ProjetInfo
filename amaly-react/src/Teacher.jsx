@@ -5,6 +5,7 @@ import { AccountTools, PublishGrade } from "./Grades";
 import { Modal } from "./components";
 import WorkspaceHeader from "./WorkspaceHeader";
 import QuizEditor, { blankQuiz } from "./QuizEditor";
+import { TeacherRequests, useHelpRequests } from "./HelpRequests";
 import "./teacher.css";
 import "./path.css";
 
@@ -335,6 +336,8 @@ export default function Teacher({ user, onLogout }) {
   const [directory, setDirectory] = useState(null);
   const [error, setError] = useState("");
   const [account, setAccount] = useState(false);
+  const [selectedRequest, setSelectedRequest] = useState(null);
+  const requests = useHelpRequests();
   useEffect(() => {
     const change = () => setPage(currentPage());
     window.addEventListener("hashchange", change);
@@ -346,7 +349,8 @@ export default function Teacher({ user, onLogout }) {
     });
     return () => { active = false; window.removeEventListener("hashchange", change); };
   }, []);
-  function navigate(id) {
+  function navigate(id, requestId = null) {
+    setSelectedRequest(requestId === null ? null : { id: requestId });
     location.hash = id;
     setPage(id);
     window.scrollTo(0, 0);
@@ -354,7 +358,13 @@ export default function Teacher({ user, onLogout }) {
 
   return <>
     <WorkspaceHeader {...{pages, page, navigate}}>
-      <AccountTools name={user.name} grades={{rows:[]}} navigate={navigate} role="Professeur"
+      <AccountTools name={user.name} notifications={requests} role="Professeur"
+        emptyMessage="Aucune demande d’aide pour le moment."
+        notificationLabel={item => `Demande d’aide · ${item.studentName} · ${item.subjectName}`}
+        onOpenNotification={item => {
+          if (!item.seen) requests.mark(item.id);
+          navigate("requests", item.id);
+        }}
         onLogout={onLogout} profile={() => setAccount(true)}/>
     </WorkspaceHeader>
     <main className="shell teacher-space">
@@ -362,7 +372,7 @@ export default function Teacher({ user, onLogout }) {
       {page === "evaluations" && <Evaluations/>}
       {page === "books" && <Books/>}
       {page === "notes" && <PublishGrade/>}
-      {page === "requests" && <h1>Demandes</h1>}
+      {page === "requests" && <TeacherRequests inbox={requests} selection={selectedRequest}/>}
       {["courses", "classes"].includes(page) && (error ? <p role="alert">{error}</p>
         : !directory ? <p role="status">Chargement des classes…</p>
         : page === "courses" ? <CoursePlanner classes={directory.classes}/> : <TeacherClasses directory={directory}/>)}

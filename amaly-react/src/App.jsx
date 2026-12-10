@@ -1,4 +1,4 @@
-import {AccountTools,Grades,useGrades} from "./Grades";
+import {GradeAccountTools,Grades,useGrades} from "./Grades";
 import Books from "./Books";
 import WorkspaceHeader from "./WorkspaceHeader";
 import { api } from "./Auth";
@@ -138,7 +138,7 @@ export default function App({ initialProfile, onLogout }) {
   return <><WorkspaceHeader page={page}
     pages={[["home", "Accueil"], ["courses", "Mes cours"], ["library", "Explorer"], ["planning", "Mon planning"], ["grades", "Mes notes"]]}
     navigate={id => id === "library" ? chooseKind("all") : navigate(id)}>
-    <AccountTools name={initialProfile.name} grades={grades} navigate={navigate} onLogout={onLogout} profile={()=>setModal({type:"profile"})}/>
+    <GradeAccountTools name={initialProfile.name} grades={grades} navigate={navigate} onLogout={onLogout} profile={()=>setModal({type:"profile"})}/>
   </WorkspaceHeader>
  <main className="shell"><div className="topline"><span>Un petit pas aujourd’hui, plein de possibles demain.</span><span className="assigned-level"><b>{assignment.level}</b><small>Niveau attribué par l’école</small></span></div>
  {storageError && <p className="notice" role="alert">Sauvegarde impossible. Vérifie ta connexion au site avant de quitter.</p>}

@@ -15,17 +15,30 @@ export function useGrades(){
  async function mark(id){try{await api("grades/read",{id});set(items=>items.map(r=>r.id===id?{...r,seen:1}:r))}catch{warn("Lecture non enregistrée.")}}
  return {rows,error,mark};
 }
-export function AccountTools({name,onLogout,profile,grades,navigate,role="Élève"}){
+export function AccountTools({name,onLogout,profile,notifications,notificationLabel,onOpenNotification,emptyMessage,role="Élève"}){
  const [show,toggle]=useState(false),[failed,fail]=useState(false);
- const count=grades.rows?.filter(r=>!r.seen).length||0;
+ const {rows,error}=notifications;
+ const count=rows?.filter(row=>!row.seen).length||0;
  return <div className="student-tools">
  <button className="tool-icon" aria-label={"Notifications, "+count+" non lues"} onClick={()=>toggle(true)}><svg viewBox="0 0 24 24"><path d="M4 17h16l-2-3v-4a6 6 0 0 0-12 0v4zM10 20q2 2 4 0M12 2v2"/></svg>{count>0&&<b>{count}</b>}</button>
  <button className="tool-icon" aria-label="Se déconnecter" title="Se déconnecter" onClick={()=>onLogout().catch(()=>fail(true))}><svg viewBox="0 0 24 24"><path d="M9 4H4v16h5M9 12h12m-5-5 5 5-5 5"/></svg></button>
  <button className="account" id="account" aria-label="Mon espace" onClick={profile}><span className="avatar">{name.trim().split(/\s+/).slice(0,2).map(w=>w[0]).join("").toUpperCase()}</span><span className="identity">{name}<small>{role}</small></span>⌄</button>
  {failed&&<span role="alert">Déconnexion impossible</span>}
  {show&&<Modal id="notifications" onClose={()=>toggle(false)}><p className="eyebrow">MON CARNET</p><h2 id="notifications-title">Notifications</h2>
- {grades.error||(!grades.rows?"Chargement…":!grades.rows.length?role==="Élève"?"Aucune nouvelle note pour le moment.":"Aucune notification pour le moment.":grades.rows.map(r=><button className="grade-alert" key={r.id} onClick={()=>{grades.mark(r.id);toggle(false);navigate("grades");requestAnimationFrame(()=>document.getElementById("note-"+r.id)?.scrollIntoView({block:"center"}))}}>{!r.seen&&<strong>● Nouveau · </strong>}{label(r.subject)} · {r.title} ↗</button>))}</Modal>}
+ {error && <p role="alert">{error}</p>}
+ {!rows ? !error && "Chargement…" : rows.length === 0 ? emptyMessage : rows.map(row=><button className="grade-alert" key={row.id} onClick={()=>{
+   toggle(false);
+   onOpenNotification(row);
+ }}>{!row.seen&&<strong>● Nouveau · </strong>}{notificationLabel(row)} ↗</button>)}</Modal>}
  </div>
+}
+export function GradeAccountTools({grades,navigate,...props}){
+ return <AccountTools {...props} notifications={grades} emptyMessage="Aucune nouvelle note pour le moment."
+  notificationLabel={row=>label(row.subject)+" · "+row.title} onOpenNotification={row=>{
+   grades.mark(row.id);
+   navigate("grades");
+   requestAnimationFrame(()=>document.getElementById("note-"+row.id)?.scrollIntoView({block:"center"}));
+  }}/>;
 }
 export function Grades({grades}){
  const [subject,filter]=useState("");

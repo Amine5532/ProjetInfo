@@ -1,6 +1,7 @@
 import {school} from './school.mjs';
 import {template, askOpenRouter} from './openrouter.mjs';
 import {teaching, readTeachingBody} from './teaching.mjs';
+import {helpRequests} from './help-requests.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
@@ -27,6 +28,7 @@ export default function backend(root) {
  db.exec('CREATE TABLE IF NOT EXISTS school_grades(id INTEGER PRIMARY KEY, student INTEGER NOT NULL, teacher INTEGER NOT NULL, subject TEXT, title TEXT, score REAL CHECK(score BETWEEN 0 AND 20), feedback TEXT, created INTEGER, seen INTEGER DEFAULT 0); CREATE INDEX IF NOT EXISTS grades_by_student ON school_grades(student,id)');
  const schoolDB=school(db);
  const coursework=teaching(db,schoolDB,config);
+ const handleHelpRequests=helpRequests(db,schoolDB);
  const hash=(password,salt)=>scryptSync(password,salt,64);
  const count=()=>db.prepare('SELECT count(*) n FROM users').get().n;
  const safe=u=>({id:u.id,name:u.name,role:u.role,email:u.email,school:schoolDB.context(u)});
@@ -61,6 +63,9 @@ export default function backend(root) {
  if(route==='/api/admin'){
  if(user.role!=='admin')return send(403,{error:'Accès administrateur requis.'});
  try{return send(200,schoolDB.admin(body))}catch(e){return send(400,{error:e.message})}
+ }
+ if (route==='/api/help-requests'||route==='/api/help-requests/read') {
+  return handleHelpRequests({user,route,req,send,body});
  }
  if(route==='/api/books'){
  const marks=new Map(db.prepare('SELECT book,n FROM bookmarks WHERE uid=?').all(user.id).map(m=>[m.book,m.n]));
