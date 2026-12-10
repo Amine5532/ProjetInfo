@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { api } from "./Auth";
 import Books from "./Books";
 import { AccountTools, PublishGrade } from "./Grades";
@@ -21,8 +21,14 @@ const resources = [
 ];
 const date = timestamp => new Date(timestamp).toLocaleDateString("fr-FR", { dateStyle: "long" });
 
-function TeacherHome({ navigate }) {
-  // Accueil professeur de madrassati-maak-amaly/frontend/amaly-school.jsx.
+function TeacherHome({ user, directory, error, navigate }) {
+  // Accueil professeur et tableau de bord de Madrassati Maâk AMALY.
+  const classes = directory?.classes ?? [];
+  const counts = new Map();
+  for (const student of directory?.students ?? []) {
+    counts.set(student.classId, (counts.get(student.classId) ?? 0) + 1);
+  }
+  const subjects = [...new Set(classes.map(room => room.subjectName))];
   return <>
     <section className="semester-hero teacher-hero">
       <div>
@@ -41,12 +47,60 @@ function TeacherHome({ navigate }) {
         </button>
       )}
     </div>
+    <div className="teacher-dashboard-title teacher-toolbar">
+      <div>
+        <h2>{user.name}</h2>
+        {subjects.length > 0 && <p>{subjects.join(" · ")}</p>}
+      </div>
+      <button className="btn primary" disabled={!classes.length}
+        onClick={() => navigate("courses", { courseAction: "course" })}>Ajouter un cours</button>
+    </div>
+    {error && <p role="alert">{error}</p>}
+    <div className="teacher-dashboard">
+      <section className="aside-box">
+        <div className="teacher-toolbar">
+          <h2>Mes classes</h2>
+          <button className="text-link" onClick={() => navigate("classes")}>Voir tout</button>
+        </div>
+        {!directory && !error && <p role="status">Chargement des classes…</p>}
+        {directory && !classes.length && <p>Aucune classe ne vous est attribuée.</p>}
+        {classes.length > 0 && <ul className="teacher-home-classes">
+          {classes.slice(0, 6).map(room => {
+            const count = counts.get(room.id) ?? 0;
+            return <li key={room.id}>
+              <button className="teacher-home-class" onClick={() => navigate("classes", { classId: room.id })}>
+                <span className="teacher-class-icon" aria-hidden="true">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                    strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="m2 9 10-6 10 6-10 6-10-6ZM6 12v6c4 3 8 3 12 0v-6M22 9v8"/>
+                  </svg>
+                </span>
+                <span>
+                  <strong>{room.name}</strong>
+                  <small>{room.subjectName}</small>
+                  <small>{count} élève{count > 1 ? "s" : ""}</small>
+                </span>
+              </button>
+            </li>;
+          })}
+        </ul>}
+        <button className="text-link" onClick={() => navigate("notes")}>Saisir les notes</button>
+      </section>
+      <section className="aside-box">
+        <div className="teacher-toolbar">
+          <h2>Ressources de mes classes</h2>
+          <button className="text-link" onClick={() => navigate("books")}>Bibliothèque</button>
+        </div>
+        <button className="btn" disabled={!classes.length}
+          onClick={() => navigate("courses", { courseAction: "resource" })}>Ajouter une ressource</button>
+      </section>
+    </div>
   </>;
 }
 
-function TeacherClasses({ directory }) {
+function TeacherClasses({ directory, initialClassId }) {
   // Fiches de classe et liste des élèves adaptées de madrassati-maak-amaly/web/school-teacher.js.
-  const [selected, setSelected] = useState(null);
+  const [selected, setSelected] = useState(initialClassId ?? null);
   const [query, setQuery] = useState("");
   const room = directory.classes.find(item => item.id === selected);
   const key = value => value.normalize("NFD").replace(/\p{Diacritic}/gu, "").trim().toLocaleLowerCase("fr");
@@ -85,6 +139,15 @@ function StepEditor({ room, editor, onSave, onClose }) {
   const [busy, setBusy] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState("");
+  const titleInput = useRef(null);
+  const attachments = useRef(null);
+
+  useEffect(() => {
+    if (!editor.focus) return;
+    const target = editor.focus === "resource" ? attachments.current : titleInput.current;
+    target?.focus();
+    target?.scrollIntoView({ block: "center" });
+  }, [editor.focus]);
 
   async function submit(event) {
     event.preventDefault();
@@ -119,14 +182,14 @@ function StepEditor({ room, editor, onSave, onClose }) {
     <h2>{item ? "Modifier" : "Ajouter"} {chapter ? "un cours" : "un chapitre"}</h2>
     <form className="accountform teacher-editor" onSubmit={submit}>
       <fieldset disabled={busy}>
-        <label>Titre<input required maxLength={150} value={title} onChange={event => setTitle(event.target.value)}/></label>
+        <label>Titre<input ref={titleInput} required maxLength={150} value={title} onChange={event => setTitle(event.target.value)}/></label>
         {chapter && <label>Étape de déblocage<select name="group" defaultValue={editor.group}>
           {Array.from({length: groupCount}, (_, i) => <option key={i+1} value={i+1}>Étape {i+1}</option>)}
         </select></label>}
         <label>{chapter ? "Contenu du cours" : "Objectifs ou contenu du chapitre"}
           <textarea maxLength={10000} rows={5} value={content} onChange={event => setContent(event.target.value)}/>
         </label>
-        {chapter && <fieldset className="teacher-attachments"><legend>Supports du cours · 40 Mo par fichier</legend>
+        {chapter && <fieldset ref={attachments} tabIndex={-1} className="teacher-attachments"><legend>Supports du cours · 40 Mo par fichier</legend>
           {resources.map(([kind, label, accept]) => <div key={kind}>
             <label>{label}<input type="file" name={kind} accept={accept}/></label>
             {item?.resources[kind] && <>
@@ -147,8 +210,36 @@ function StepEditor({ room, editor, onSave, onClose }) {
   </div>;
 }
 
-function CoursePlanner({ classes }) {
+function CourseQuickAction({ action, chapters, onChoose, onClose }) {
+  const addingCourse = action === "course";
+  const hasLessons = chapters.some(chapter => chapter.lessons.length > 0);
+  return <section className="aside-box teacher-quick-action">
+    <div className="teacher-toolbar">
+      <h2>{addingCourse ? "Ajouter un cours" : "Ajouter une ressource"}</h2>
+      <button className="text-link" onClick={onClose}>Fermer</button>
+    </div>
+    {addingCourse && !chapters.length && <p>Créez d’abord un chapitre dans cette classe.</p>}
+    {!addingCourse && !hasLessons && <p>Créez d’abord un cours dans cette classe.</p>}
+    {(addingCourse ? chapters.length > 0 : hasLessons) && <form className="accountform" onSubmit={event => {
+      event.preventDefault();
+      onChoose(new FormData(event.currentTarget).get("target"));
+    }}>
+      <label htmlFor="teacher-quick-target">{addingCourse ? "Chapitre" : "Cours"}</label>
+      <select id="teacher-quick-target" name="target" required defaultValue="">
+        <option value="">{addingCourse ? "Choisir un chapitre" : "Choisir un cours"}</option>
+        {addingCourse ? chapters.map(chapter => <option key={chapter.id} value={chapter.id}>{chapter.title}</option>)
+          : chapters.filter(chapter => chapter.lessons.length).map(chapter => <optgroup key={chapter.id} label={chapter.title}>
+            {chapter.lessons.map(lesson => <option key={lesson.id} value={lesson.id}>{lesson.title}</option>)}
+          </optgroup>)}
+      </select>
+      <button className="btn primary">Continuer</button>
+    </form>}
+  </section>;
+}
+
+function CoursePlanner({ classes, initialAction }) {
   const [classId, setClassId] = useState(classes[0]?.id ?? null);
+  const [quickAction, setQuickAction] = useState(initialAction);
   const [chapters, setChapters] = useState(null);
   const [openChapter, setOpenChapter] = useState(null);
   const [editor, setEditor] = useState(null);
@@ -179,9 +270,20 @@ function CoursePlanner({ classes }) {
     }
   }
 
-  function editLesson(chapter, item, group) {
+  function editLesson(chapter, item, group, focus) {
     const lastGroup = Math.max(0, ...chapter.lessons.map(lesson => lesson.group));
-    setEditor({ chapter, item, group, groupCount: Math.min(99, lastGroup + 1) });
+    setEditor({ chapter, item, group, focus, groupCount: Math.min(99, lastGroup + 1) });
+  }
+
+  function startQuickAction(id) {
+    const addingCourse = quickAction === "course";
+    const chapter = chapters.find(item => addingCourse ? item.id === id : item.lessons.some(lesson => lesson.id === id));
+    if (!chapter) return;
+    const lesson = chapter.lessons.find(item => item.id === id);
+    const nextGroup = Math.min(99, Math.max(0, ...chapter.lessons.map(item => item.group)) + 1);
+    setOpenChapter(chapter.id);
+    editLesson(chapter, lesson, lesson?.group ?? nextGroup, quickAction);
+    setQuickAction(null);
   }
 
   if (!room) return <><h1>Cours</h1><p>Aucune classe ne vous est attribuée.</p></>;
@@ -198,6 +300,8 @@ function CoursePlanner({ classes }) {
     </div>
     {error && <p role="alert">{error}</p>}
     {!chapters && !error && <p role="status">Chargement du parcours…</p>}
+    {quickAction && chapters && !editor && <CourseQuickAction action={quickAction} chapters={chapters}
+      onChoose={startQuickAction} onClose={() => setQuickAction(null)}/>}
     {editor && !editor.chapter && !editor.item && <StepEditor room={room} editor={editor}
       onSave={updated => { setChapters(updated); setEditor(null); }} onClose={() => setEditor(null)}/>}
     {chapters?.map((chapter, index) => {
@@ -336,7 +440,7 @@ export default function Teacher({ user, onLogout }) {
   const [directory, setDirectory] = useState(null);
   const [error, setError] = useState("");
   const [account, setAccount] = useState(false);
-  const [selectedRequest, setSelectedRequest] = useState(null);
+  const [destination, setDestination] = useState(null);
   const requests = useHelpRequests();
   useEffect(() => {
     const change = () => setPage(currentPage());
@@ -349,33 +453,35 @@ export default function Teacher({ user, onLogout }) {
     });
     return () => { active = false; window.removeEventListener("hashchange", change); };
   }, []);
-  function navigate(id, requestId = null) {
-    setSelectedRequest(requestId === null ? null : { id: requestId });
+  function navigate(id, destination = null) {
+    setDestination(destination);
     location.hash = id;
     setPage(id);
     window.scrollTo(0, 0);
   }
 
   return <>
-    <WorkspaceHeader {...{pages, page, navigate}}>
+    <WorkspaceHeader {...{pages, page, navigate}} brandIcon="/illustrations/amaly-star.svg">
       <AccountTools name={user.name} notifications={requests} role="Professeur"
         emptyMessage="Aucune demande d’aide pour le moment."
         notificationLabel={item => `Demande d’aide · ${item.studentName} · ${item.subjectName}`}
         onOpenNotification={item => {
           if (!item.seen) requests.mark(item.id);
-          navigate("requests", item.id);
+          navigate("requests", { id: item.id });
         }}
         onLogout={onLogout} profile={() => setAccount(true)}/>
     </WorkspaceHeader>
     <main className="shell teacher-space">
-      {page === "home" && <TeacherHome navigate={navigate}/>}
+      {page === "home" && <TeacherHome {...{user, directory, error, navigate}}/>}
       {page === "evaluations" && <Evaluations/>}
       {page === "books" && <Books/>}
       {page === "notes" && <PublishGrade/>}
-      {page === "requests" && <TeacherRequests inbox={requests} selection={selectedRequest}/>}
+      {page === "requests" && <TeacherRequests inbox={requests} selection={destination}/>}
       {["courses", "classes"].includes(page) && (error ? <p role="alert">{error}</p>
         : !directory ? <p role="status">Chargement des classes…</p>
-        : page === "courses" ? <CoursePlanner classes={directory.classes}/> : <TeacherClasses directory={directory}/>)}
+        : page === "courses" ? <CoursePlanner key={destination?.courseAction ?? "courses"}
+          classes={directory.classes} initialAction={destination?.courseAction}/>
+          : <TeacherClasses key={destination?.classId ?? "classes"} directory={directory} initialClassId={destination?.classId}/>)}
     </main>
     {account && <Modal id="teacher-account" onClose={() => setAccount(false)}>
       <h2 id="teacher-account-title">{user.name}</h2><p>Professeur · {user.email}</p>
