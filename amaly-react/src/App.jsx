@@ -2,7 +2,6 @@ import {AccountTools,Grades,useGrades} from "./Grades";
 import Books from "./Books";
 import React, { useEffect, useRef, useState } from "react";
 import { assignment, studentSubjects } from "./curriculum";
-import { nextLesson } from "./path";
 import { Courses } from "./courses";
 import { Home, Library, Planning } from "./pages";
 import { LessonDialog, ChatDialog, ProfileDialog } from "./components";
@@ -21,6 +20,7 @@ function readProfile(storage) {
         const saved = value.courseTracking?.[subject.id];
         return [subject.id, {
           completedLessons: Array.isArray(saved?.completedLessons) ? saved.completedLessons.filter(id => typeof id === "string") : [],
+          completedChapters: Array.isArray(saved?.completedChapters) ? saved.completedChapters.filter(id => typeof id === "string") : [],
           tab: ["pdf", "video", "exercises"].includes(saved?.tab) ? saved.tab : "pdf",
           completedResources: Array.isArray(saved?.completedResources) ? saved.completedResources.filter(id => typeof id === "string") : []
         }];
@@ -89,13 +89,11 @@ export default function App({ initialProfile, onLogout }) {
     navigate("courses");
     selectCourse(id);
   }
-  function completeLesson(id, lessonId) {
-    setProfile(p => {
-      const tracking = p.courseTracking[id] || {};
-      const done = tracking.completedLessons || [];
-      if (nextLesson(done)?.id !== lessonId) return p;
-      return {...p, courseTracking:{...p.courseTracking,[id]:{...tracking,completedLessons:[...done,lessonId]}}};
-    });
+  function updateCourseTracking(id, tracking) {
+    setProfile(p => ({
+      ...p,
+      courseTracking: { ...p.courseTracking, [id]: { ...p.courseTracking[id], ...tracking } }
+    }));
   }
   function chooseKind(value) {
     setKind(value);
@@ -120,7 +118,7 @@ export default function App({ initialProfile, onLogout }) {
   }}><span>✳</span> AMALY <small>أملي</small></a><nav aria-label="Navigation principale">{[["home", "Accueil"], ["courses", "Mes cours"], ["library", "Explorer"], ["planning", "Mon planning"], ["grades","Mes notes"]].map(([id, label]) => <button key={id} data-page={id} className={(page === id || page==="books" && id==="library") ? "active" : ""} aria-current={(page === id || page==="books" && id==="library") ? "page" : void 0} onClick={() => id === "library" ? chooseKind("all") : navigate(id)}>{label}</button>)}</nav><AccountTools name={initialProfile.name} grades={grades} navigate={navigate} onLogout={onLogout} profile={()=>setModal({type:"profile"})}/></div></header>
  <main className="shell"><div className="topline"><span>Un petit pas aujourd’hui, plein de possibles demain.</span><span className="assigned-level"><b>{assignment.level}</b><small>Niveau attribué par l’école</small></span></div>
  {storageError && <p className="notice" role="alert">Sauvegarde impossible. Vérifie ta connexion au site avant de quitter.</p>}
- {page === "home" ? <Home onResumeCourse={resumeCourse} profile={profile} catalog={catalog} onNavigate={navigate} onKind={chooseKind} onEnergy={chooseEnergy} onOpen={onOpen} onChat={() => setModal({ type: "chat" })} /> : page === "courses" ? <Courses profile={profile} selectedId={selectedCourse} onSelect={selectCourse} onComplete={completeLesson} /> : page === "library" ? <Library catalog={catalog} onNavigate={navigate} /> : page === "books" ? <Books onNavigate={navigate} /> : page==="grades" ? <Grades grades={grades}/> : <Planning profile={profile} onOpen={onOpen} onPostpone={(index) => {
+ {page === "home" ? <Home onResumeCourse={resumeCourse} profile={profile} catalog={catalog} onNavigate={navigate} onKind={chooseKind} onEnergy={chooseEnergy} onOpen={onOpen} onChat={() => setModal({ type: "chat" })} /> : page === "courses" ? <Courses profile={profile} selectedId={selectedCourse} onSelect={selectCourse} onQuizPassed={updateCourseTracking} /> : page === "library" ? <Library catalog={catalog} onNavigate={navigate} /> : page === "books" ? <Books onNavigate={navigate} /> : page==="grades" ? <Grades grades={grades}/> : <Planning profile={profile} onOpen={onOpen} onPostpone={(index) => {
     setProfile((p) => ({ ...p, days: p.days.map((d, i) => i === index ? d + 1 : d) }));
     toast("Activité reportée. Ton avancée est conservée.");
   }} onReset={() => {

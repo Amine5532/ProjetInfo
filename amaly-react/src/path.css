@@ -26,6 +26,12 @@
   border-radius:10px; background:#fffdf7; box-shadow:3px 3px var(--ink);
 }
 .path-content a {color:#573d94; font-weight:700}
+.path-quiz fieldset {
+  min-width:0; margin:0 0 1rem; padding:.65rem .9rem; border:1px solid var(--ink); border-radius:8px;
+}
+.path-quiz legend {font-weight:700; padding:0 .25rem}
+.path-quiz label {display:flex; align-items:baseline; gap:.55rem; padding:.25rem 0; cursor:pointer}
+.path-quiz input {flex:none; accent-color:#573d94}
 @media (max-width:480px) {
   .path-step {gap:.5rem; padding:.75rem}
   .path-step small {font-size:.7rem; padding:.15rem .3rem}

@@ -1,9 +1,23 @@
 import {school} from './school.mjs';
 import {template, askOpenRouter} from './openrouter.mjs';
+import {pathSteps, pathStepStates, quizThresholds} from './src/path.js';
+import {quizQuestions, quizScore} from './path-quizzes.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+
+function preservePathProgress(saved = {}, incoming = {}) {
+ const subjects = new Set([...Object.keys(saved || {}), ...Object.keys(incoming || {})]);
+ return Object.fromEntries([...subjects].map(id => [id, {
+  ...saved?.[id],
+  ...incoming?.[id],
+  // Une sauvegarde du profil peut arriver après la validation d’un quiz.
+  completedLessons: saved?.[id]?.completedLessons || [],
+  completedChapters: saved?.[id]?.completedChapters || []
+ }]));
+}
+
 export default function backend(root) {
  const dir=path.resolve(process.env.AMALY_DATA_DIR || path.join(root,'../amaly-local-data'));fs.mkdirSync(dir,{recursive:true});
  const config=path.join(dir,'cles-api.txt');if(!fs.existsSync(config))fs.writeFileSync(config,template);
@@ -16,6 +30,7 @@ export default function backend(root) {
  const hash=(password,salt)=>scryptSync(password,salt,64);
  const count=()=>db.prepare('SELECT count(*) n FROM users').get().n;
  const safe=u=>({id:u.id,name:u.name,role:u.role,email:u.email,school:schoolDB.context(u)});
+ const saveProfile=(id,profile)=>db.prepare('UPDATE users SET profile=? WHERE id=?').run(JSON.stringify(profile),id);
  const attempts=new Map();
  return {name:'amaly-local-api',configureServer(server){server.middlewares.use(async(req,res,next)=>{
  if(!req.url.startsWith('/api/'))return next();
@@ -71,7 +86,40 @@ export default function backend(root) {
  if(route==='/api/grades/read'&&req.method==='POST'){
   db.prepare('UPDATE school_grades SET seen=1 WHERE student=? AND id=?').run(user.id,Number(body.id));return send(200,{ok:true});
  }
- if(route==='/api/profile'){if(req.method==='POST')db.prepare('UPDATE users SET profile=? WHERE id=?').run(JSON.stringify(body),user.id);return send(200,{profile:JSON.parse(db.prepare('SELECT profile FROM users WHERE id=?').get(user.id).profile)});}
+ if(route==='/api/profile'){
+  let profile=JSON.parse(user.profile);
+  if(req.method==='POST'){
+   profile=user.role==='student'
+    ? {...body,courseTracking:preservePathProgress(profile?.courseTracking,body.courseTracking)}
+    : body;
+   saveProfile(user.id,profile);
+  }
+  return send(200,{profile});
+ }
+ if(route==='/api/path-quiz'){
+  if(user.role!=='student')return send(403,{error:'Fonction réservée aux élèves.'});
+  if(!['GET','POST'].includes(req.method))return send(405,{error:'Méthode refusée.'});
+  const params=new URLSearchParams(req.url.split('?')[1]);
+  const {subjectId,stepId}=req.method==='GET'?Object.fromEntries(params):body||{};
+  const step=pathSteps.find(({id})=>id===stepId);
+  if(!step||!schoolDB.context(user).subjects.some(({id})=>id===subjectId)){
+   return send(404,{error:'Quiz introuvable.'});
+  }
+  const profile=JSON.parse(user.profile)||{};
+  const tracking=profile.courseTracking?.[subjectId]||{};
+  if(pathStepStates(tracking)[stepId]!=='current'){
+   return send(409,{error:'Ce quiz n’est plus disponible. Recharge ton parcours.'});
+  }
+  if(req.method==='GET')return send(200,{questions:quizQuestions(stepId)});
+  const score=quizScore(stepId,body.answers);
+  if(score===null)return send(400,{error:'Réponds à toutes les questions du quiz.'});
+  const passed=score>quizThresholds[step.kind];
+  if(!passed)return send(200,{score,passed});
+  const completed=Array.isArray(tracking[step.field])?tracking[step.field]:[];
+  const updated={...tracking,[step.field]:[...completed,stepId]};
+  saveProfile(user.id,{...profile,courseTracking:{...profile.courseTracking,[subjectId]:updated}});
+  return send(200,{score,passed,tracking:updated});
+ }
  if(route==='/api/courses'){
  if(req.method==='POST'){if(!['admin','teacher'].includes(user.role))return send(403,{error:'Accès professeur requis.'});if(!body.title||!body.content)return send(400,{error:'Titre et contenu requis.'});db.prepare('INSERT INTO courses(title,content,grade) VALUES(?,?,?)').run(String(body.title).slice(0,150),String(body.content).slice(0,15000),'CE2');}
  return send(200,{courses:db.prepare('SELECT id,title FROM courses WHERE grade=?').all('CE2')});}
