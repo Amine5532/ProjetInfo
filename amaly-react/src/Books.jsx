@@ -1,5 +1,6 @@
 import React,{useEffect,useState} from "react";
 import {api} from "./Auth";
+import {Modal} from "./components";
 import "./books.css";
 
 export function BooksIcon(){
@@ -55,7 +56,53 @@ function FullPage({book,n,page,body,size,close,error}){
  <div className="reader-bar"><button disabled={n===1} onClick={()=>page(n-1)} aria-label="Page précédente">←</button><span>{n} / {book.total}</span><button disabled={n===book.total} onClick={()=>page(n+1)} aria-label="Page suivante">→</button></div>
  </dialog>
 }
-export default function Books({onNavigate}){
+function AddBook({classes,onClose,onAdd,currentShelf}) {
+ const [busy,setBusy]=useState(false);
+ const [error,setError]=useState("");
+ async function submit(event){
+  event.preventDefault();
+  const fields=new FormData(event.currentTarget);
+  const body=new FormData();
+  const {title,author,category,classId}=Object.fromEntries(fields);
+  body.set("payload",JSON.stringify({title,author,category,classId:Number(classId)}));
+  body.set("pdf",fields.get("pdf"));
+  setBusy(true);
+  setError("");
+  try{
+   const response=await fetch("/api/teacher/books",{method:"POST",body});
+   const data=await response.json();
+   if(!response.ok)throw Error(data.error);
+   onAdd(data.book);
+  }catch(error){setError(error.message)}finally{setBusy(false)}
+ }
+ return <Modal id="add-book" onClose={()=>{if(!busy)onClose()}}>
+  <h2 id="add-book-title">Ajouter un livre</h2>
+  <form className="accountform" onSubmit={submit}>
+   <label>Titre<input name="title" maxLength={150} required/></label>
+   <label>Auteur<input name="author" maxLength={120}/></label>
+   <label>Rayon<select name="category" defaultValue={currentShelf}>{sections.map(section=>
+    <option key={section}>{section}</option>)}</select></label>
+   <label>Classe<select name="classId" required defaultValue={classes.length===1?classes[0].id:""}>
+    <option value="">Choisir une classe</option>
+    {classes.map(room=><option key={room.id} value={room.id}>{room.name} · {room.level}AP</option>)}
+   </select></label>
+   <label>Fichier PDF<input name="pdf" type="file" accept="application/pdf" required/></label>
+   <small>40 Mo maximum. Le livre sera accessible aux élèves de la classe choisie.</small>
+   {error&&<p role="alert">{error}</p>}
+   <button className="btn primary" disabled={busy}>{busy?"Dépôt en cours…":"Enregistrer le livre"}</button>
+  </form>
+ </Modal>;
+}
+
+function BookCover({book}) {
+ return <span className="cover" style={{backgroundColor:book.color}}>
+  <small><img className="book-brand-star" src="/illustrations/amaly-star.svg" alt=""/> AMALY</small>
+  <strong>{book.title}</strong><span aria-hidden="true">{book.art}</span>{book.author&&<em>{book.author}</em>}
+ </span>;
+}
+
+export default function Books({onNavigate,teacher=false,classes=[]}){
+ const [adding,setAdding]=useState(false),[notice,setNotice]=useState("");
  const [full,expand]=useState(false);
  const [all,setAll]=useState(null),[q,search]=useState(""),[genre,filter]=useState("Tout"),[shelf,change]=useState("Littérature"),[book,open]=useState(null),[n,page]=useState(1),[body,read]=useState(""),[error,fail]=useState(""),[size,font]=useState(20);
  useEffect(()=>{api("books").then(r=>setAll(r.books)).catch(e=>fail(e.message))},[]);
@@ -76,16 +123,44 @@ export default function Books({onNavigate}){
  <div className="book-tools"><button className="btn" disabled={n===1} onClick={()=>page(n-1)}>← Précédente</button>
  <form key={n} onSubmit={e=>{e.preventDefault();page(Number(e.currentTarget.elements.num.value))}}><label>Page <input name="num" type="number" min="1" max={book.total} required defaultValue={n}/> / {book.total}</label> <button className="chip">Aller</button></form>
  <button className="btn primary" disabled={n===book.total} onClick={()=>page(n+1)}>Suivante →</button></div>{error&&<p role="alert">{error}</p>}</article></section>;
+ function added(item){
+  setAll(items=>[item,...(items||[])]);
+  change(category(item));
+  filter("Tout");
+  search("");
+  setAdding(false);
+  setNotice("Livre ajouté à la bibliothèque de "+item.className+".");
+ }
  const list=(all||[]).filter(b=>(shelf==="En lecture"?b.last:category(b)===shelf)&&(genre==="Tout"||genre===b.genre)&&norm(b.title+" "+b.author).includes(norm(q.trim())));
  return <section className="books">{onNavigate && <button className="text-link" onClick={()=>onNavigate("library")}>← Explorer</button>}
- <div className="book-banner"><BooksIcon/><div><span className="eyebrow">LE COIN LECTURE</span><h1>Ma bibliothèque</h1><p>Choisis un livre. Ta page t’attendra ici.</p></div></div>
- <div className="book-tools">{[...sections,"En lecture"].map(t=><button className={"chip "+(shelf===t?"selected":"")} key={t} aria-pressed={shelf===t} onClick={()=>{change(t);filter("Tout");search("")}}>{t}</button>)}</div>
+ <div className="book-banner"><BooksIcon/><div><span className="eyebrow">LE COIN LECTURE</span>
+  <h1>Ma bibliothèque</h1><p>{teacher?"Livres du catalogue et des classes.":"Choisis un livre. Ta page t’attendra ici."}</p>
+ </div></div>
+ {teacher&&<div className="book-tools">
+  <button className="btn primary" onClick={()=>{setNotice("");setAdding(true);}} disabled={!classes.length || !all}>Ajouter un livre</button>
+  {!classes.length&&<small>Une classe doit être attribuée pour déposer un livre.</small>}
+ </div>}
+ {adding&&<AddBook {...{classes}} currentShelf={shelf} onClose={()=>setAdding(false)} onAdd={added}/>}
+ {notice&&<p role="status">{notice}</p>}
+ <div className="book-tools">{(teacher?sections:[...sections,"En lecture"]).map(t=><button className={"chip "+(shelf===t?"selected":"")} key={t} aria-pressed={shelf===t} onClick={()=>{change(t);filter("Tout");search("")}}>{t}</button>)}</div>
  {(shelf==="En lecture"||all?.some(b=>category(b)===shelf))&&<div className="book-search"><input type="search" aria-label="Titre ou auteur" placeholder="Cherche un titre ou un auteur…" value={q} onChange={e=>search(e.target.value)}/><select aria-label="Genre" value={genre} onChange={e=>filter(e.target.value)}>{["Tout",...new Set((all||[]).map(b=>b.genre))].map(g=><option key={g} value={g}>{g==="Tout"?"Tous les genres":g}</option>)}</select></div>}
  <h2>{shelf} {list.length>0&&<small>· {list.length}</small>}</h2>
  {error?<p role="alert">{error}</p>:!all?<p>Ouverture…</p>:!list.length?<div className="empty">{q||genre!=="Tout"?"Aucun résultat. Essaie un autre titre ou genre.":shelf==="En lecture"?"Ouvre un premier livre pour le retrouver ici.":"Ce rayon accueillera bientôt de nouveaux livres."}</div>:<>
- <p>Ces classiques sont en français d’époque. Pour les récits longs ou les passages difficiles, lis avec un adulte.</p>
- {sections.map(section=>{const group=list.filter(b=>category(b)===section);return group.length?<section className="shelf-group" key={section}>{shelf==="En lecture"&&<h3>{section} · {group.length}</h3>}<div className="shelves">{group.map(b=><button className="volume" key={b.id} onClick={()=>{page(b.last||1);open(b)}}>
- <span className="cover" style={{backgroundColor:b.color}}><small>✳ AMALY</small><strong>{b.title}</strong><span aria-hidden="true">{b.art}</span><em>{b.author}</em></span>
- <small>{shelf==="En lecture"&&category(b)+" · "}{b.genre} · {b.total} pages</small><b>{b.last?"Reprendre p. "+b.last:"Lire le livre"} ↗</b></button>)}</div></section>:null})}
- <p className="notice">Textes du domaine public issus de Project Gutenberg. Couvertures et pagination propres à AMALY. Chaque livre contient un lien vers son édition source.</p></>}</section>
+ {!teacher&&<p>Les classiques du catalogue sont en français d’époque. Pour un passage difficile, lis avec un adulte.</p>}
+ {sections.map(section=>{
+  const group=list.filter(book=>category(book)===section);
+  return group.length?<section className="shelf-group" key={section}>
+   {shelf==="En lecture"&&<h3>{section} · {group.length}</h3>}
+   <div className="shelves">{group.map(b=>{
+    const details=<><BookCover book={b}/><small>{shelf==="En lecture"&&category(b)+" · "}
+     {b.url?"PDF · "+b.className:b.genre+" · "+b.total+" pages"}</small></>;
+    if(teacher)return <article className="volume volume-static" key={b.id}>{details}</article>;
+    if(b.url)return <a className="volume" key={b.id} href={b.url} target="_blank" rel="noreferrer">{details}<b>Ouvrir le PDF ↗</b></a>;
+    return <button className="volume" key={b.id} onClick={()=>{page(b.last||1);open(b)}}>
+     {details}<b>{b.last?"Reprendre p. "+b.last:"Lire le livre"} ↗</b>
+    </button>;
+   })}</div>
+  </section>:null;
+ })}
+ <p className="notice">Les classiques du catalogue proviennent de Project Gutenberg.</p></>}</section>
 }

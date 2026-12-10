@@ -1,3 +1,4 @@
+import { sendMedia } from './media.mjs';
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { askOpenRouter } from './openrouter.mjs';
 import { chapters, pathStepStates, quizThresholds, stepsFor } from './src/path.js';
@@ -106,23 +107,25 @@ export function teaching(db, school, config) {
     'INSERT INTO quiz_results(student,class_id,subject,step_id,score,passed,taken_at) VALUES(?,?,?,?,?,?,?)'
   );
 
-  function assignedClasses(user) {
-    const assignment = school.info(user.id);
-    const subject = school.context(user).subjects.find(item => item.id === assignment.subject);
-    if (!subject || user.role !== 'teacher') return [];
-    return school.rooms().filter(room => assignment.classes?.includes(room.id) && room.items.includes(subject.id))
-      .map(room => ({ id: room.id, name: room.name, level: room.level, subject: subject.id, subjectName: subject.name }));
+  const assignedClasses = school.teachingScopes;
+
+  function assignedScope(user, classId, subjectId) {
+    const matches = assignedClasses(user).filter(item=>item.id===classId && (subjectId==null || item.subject===subjectId));
+    return matches.length===1 ? matches[0] : undefined;
   }
 
   function directory(user) {
-    const classes = assignedClasses(user);
+    const scopes = assignedClasses(user);
+    const classes = [...new Map(scopes.map(scope=>[scope.id,scope])).values()].map(room=>({
+      ...room,subjectName:scopes.filter(scope=>scope.id===room.id).map(scope=>scope.subjectName).join(' · ')
+    }));
     const students = db.prepare("SELECT id,name FROM users WHERE role='student' ORDER BY name").all()
       .flatMap(student => {
         const info = school.info(student.id);
         return info.active && classes.some(room => room.id === info.classId)
           ? [{ ...student, classId: info.classId }] : [];
       });
-    return { classes, students };
+    return { classes, scopes, students };
   }
 
   function curriculum(classId, subject, teacher = false) {
@@ -223,9 +226,9 @@ export function teaching(db, school, config) {
   }
 
   function failureRows(user) {
-    const { classes, students } = directory(user);
+    const { scopes, students } = directory(user);
     const read = db.prepare('SELECT * FROM teaching_failures WHERE class_id=? AND subject=? ORDER BY failed_at DESC');
-    return classes.flatMap(room => {
+    return scopes.flatMap(room => {
       const published = curriculum(room.id, room.subject);
       const steps = stepsFor(published.length ? published : chapters);
       const references = new Map(published.flatMap(chapter => [
@@ -237,7 +240,7 @@ export function teaching(db, school, config) {
         const step = steps.find(item => item.id === failure.step_id);
         const student = studentsById.get(failure.student);
         return step && student ? [{
-          classId: room.id, className: room.name, subjectName: room.subjectName,
+          classId: room.id, className: room.name, subjectId: room.subject, subjectName: room.subjectName,
           stepId: step.id, title: step.title, kind: step.kind, studentId: student.id, studentName: student.name,
           score: failure.score, failedAt: failure.failed_at, retryAt: failure.failed_at + week,
           replacement: !!failure.replacement, reference: references.get(step.id) || step.text || ""
@@ -247,9 +250,9 @@ export function teaching(db, school, config) {
   }
 
   function saveReplacement(user, body) {
-    const room = assignedClasses(user).find(item => item.id === body.classId);
+    const room = assignedScope(user, body.classId, body.subjectId);
     requireState(room, 404, 'Classe introuvable.');
-    const failure = failureRows(user).find(item => item.classId === room.id && item.studentId === body.studentId &&
+    const failure = failureRows(user).find(item => item.classId === room.id && item.subjectId === room.subject && item.studentId === body.studentId &&
       item.stepId === body.stepId && item.failedAt === body.failedAt);
     requireState(failure, 409, 'Cette tentative a changé. Recharge les évaluations.');
     const quiz = validateQuiz(body.quiz);
@@ -341,34 +344,13 @@ export function teaching(db, school, config) {
     requireState(req.method === 'GET' || req.method === 'HEAD', 405, 'Méthode refusée.');
     const file = db.prepare('SELECT mime,length(bytes) AS length FROM teaching_files WHERE step_id=? AND kind=?').get(id, kind);
     if (!file) return send(404, { error: 'Support introuvable.' });
-    const { length } = file;
-    const range = req.headers.range?.match(/^bytes=(\d*)-(\d*)$/);
-    let start = 0, end = length - 1;
-    if (range) {
-      if (!range[1]) start = Math.max(0, length - Number(range[2]));
-      else {
-        start = Number(range[1]);
-        if (range[2]) end = Math.min(end, Number(range[2]));
-      }
-      if (start > end) {
-        res.setHeader('Content-Range', 'bytes */' + length);
-        return send(416, { error: 'Plage indisponible.' });
-      }
-      res.statusCode = 206;
-      res.setHeader('Content-Range', `bytes ${start}-${end}/${length}`);
-    }
-    res.setHeader('Accept-Ranges', 'bytes');
-    res.setHeader('Content-Type', file.mime);
-    res.setHeader('Content-Length', end - start + 1);
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    if (req.method === 'HEAD') return res.end();
-    const { bytes } = db.prepare('SELECT substr(bytes,?,?) AS bytes FROM teaching_files WHERE step_id=? AND kind=?')
-      .get(start + 1, end - start + 1, id, kind);
-    res.end(bytes);
+    return sendMedia(req,res,send,file,(start,length)=>db.prepare(
+      'SELECT substr(bytes,?,?) AS bytes FROM teaching_files WHERE step_id=? AND kind=?'
+    ).get(start,length,id,kind).bytes);
   }
 
   async function generateQuiz(user, body, send) {
-    requireState(assignedClasses(user).some(room => room.id === body.classId), 404, 'Classe introuvable.');
+    requireState(assignedScope(user, body.classId, body.subjectId), 404, 'Classe introuvable.');
     const title = text(body.title, 150);
     const content = text(body.content, 10000);
     requireState(title && content, 400, 'Renseigne le titre et le contenu à évaluer.');
@@ -427,7 +409,8 @@ export function teaching(db, school, config) {
         if (route === '/api/teacher/generate' && req.method === 'POST') return await generateQuiz(user, body, send);
         if (route === '/api/teacher/path' && ['GET', 'POST'].includes(req.method)) {
           const classId = req.method === 'GET' ? Number(params.get('classId')) : body.classId;
-          const room = assignedClasses(user).find(item => item.id === classId);
+          const subjectId = req.method === 'GET' ? params.get('subjectId') : body.subjectId;
+          const room = assignedScope(user, classId, subjectId);
           requireState(room, 404, 'Classe introuvable.');
           let stepId;
           if (req.method === 'POST') {

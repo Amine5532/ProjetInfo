@@ -1,3 +1,4 @@
+import {library} from './library.mjs';
 import {school} from './school.mjs';
 import {template, askOpenRouter} from './openrouter.mjs';
 import {teaching, readTeachingBody} from './teaching.mjs';
@@ -28,6 +29,7 @@ export default function backend(root) {
  db.exec('CREATE TABLE IF NOT EXISTS bookmarks(uid INTEGER, book INTEGER, n INTEGER, PRIMARY KEY(uid,book))');
  db.exec('CREATE TABLE IF NOT EXISTS school_grades(id INTEGER PRIMARY KEY, student INTEGER NOT NULL, teacher INTEGER NOT NULL, subject TEXT, title TEXT, score REAL CHECK(score BETWEEN 0 AND 20), feedback TEXT, created INTEGER, seen INTEGER DEFAULT 0); CREATE INDEX IF NOT EXISTS grades_by_student ON school_grades(student,id)');
  const schoolDB=school(db);
+ const classLibrary=library(db,schoolDB);
  const coursework=teaching(db,schoolDB,config);
  const handleHelpRequests=helpRequests(db,schoolDB);
  const family=parentWorkspace(db,schoolDB,coursework.studentPath);
@@ -72,8 +74,11 @@ export default function backend(root) {
  }
  if(route==='/api/books'){
  const marks=new Map(db.prepare('SELECT book,n FROM bookmarks WHERE uid=?').all(user.id).map(m=>[m.book,m.n]));
- return send(200,{books:shelf.prepare('SELECT * FROM books ORDER BY total').all().map(b=>({...b,last:marks.get(b.id)}))});
+ return send(200,{books:[...classLibrary.list(user),
+  ...shelf.prepare('SELECT * FROM books ORDER BY total').all().map(b=>({...b,last:marks.get(b.id)}))]});
  }
+ const uploadedBook=route.match(/^\/api\/library-books\/(\d+)\/pdf$/);
+ if(uploadedBook)return classLibrary.open(user,req,res,send,Number(uploadedBook[1]));
  const pageRoute=route.match(/^\/api\/books\/(\d+)\/(\d+)$/);
  if(pageRoute){const p=shelf.prepare('SELECT body FROM pages WHERE id=? AND n=?').get(+pageRoute[1],+pageRoute[2]);return p?send(200,p):send(404,{error:'Page introuvable.'});}
  if(route==='/api/bookmark'&&req.method==='POST'){
@@ -81,10 +86,10 @@ export default function backend(root) {
  db.prepare('INSERT OR REPLACE INTO bookmarks VALUES(?,?,?)').run(user.id,body.id,body.n);return send(200,{ok:true});}
  if(route==='/api/grade-students'||route==='/api/grades'&&req.method==='POST'){
   if(!['admin','teacher'].includes(user.role))return send(403,{error:'Accès réservé au personnel pédagogique.'});
-  if(route==='/api/grade-students')return send(200,{students:db.prepare("SELECT id,name FROM users WHERE role='student' ORDER BY name").all().filter(s=>schoolDB.canTeach(user,s.id)).map(s=>({...s,subjects:schoolDB.context(s).subjects.map(x=>x.id)}))});
+  if(route==='/api/grade-students')return send(200,{students:db.prepare("SELECT id,name FROM users WHERE role='student' ORDER BY name").all().filter(s=>schoolDB.canTeach(user,s.id)).map(s=>({...s,subjects:schoolDB.context({...s,role:'student'}).subjects.filter(x=>schoolDB.canTeach(user,s.id,x.id)).map(x=>x.id)}))});
   const {student,subject,title,score,feedback=''}=body;
   if(!db.prepare("SELECT id FROM users WHERE role='student' AND id=?").get(Number(student))||
-   !schoolDB.canTeach(user,Number(student))||!schoolDB.context({id:Number(student),role:'student'}).subjects.some(s=>s.id===subject)||user.role==='teacher'&&schoolDB.info(user.id).subject!==subject||
+   !schoolDB.canTeach(user,Number(student),subject)||!schoolDB.context({id:Number(student),role:'student'}).subjects.some(s=>s.id===subject)||
    typeof title!=='string'||!title.trim()||title.length>100||typeof feedback!=='string'||feedback.length>600||
    !/^\d{1,2}(?:\.\d{1,2})?$/.test(String(score))||Number(score)>20)return send(400,{error:'Vérifie la matière, le titre, l’élève et la note sur 20.'});
   db.prepare('INSERT INTO school_grades(student,teacher,subject,title,score,feedback,created) VALUES(?,?,?,?,?,?,?)').run(Number(student),user.id,subject,title.trim(),Number(score),feedback.trim(),Date.now());
@@ -110,6 +115,7 @@ export default function backend(root) {
    try { ({body,files}=await readTeachingBody(req)); }
    catch(error) { return send(error.status||400,{error:error.status?error.message:'Données du formulaire invalides.'}); }
   }
+  if(route==='/api/teacher/books')return classLibrary.add(user,req,send,body||{},files);
   return await coursework.handle({user,route,req,res,send,body:body||{},files,onChapterValidated:family.record});
  }
  if(route==='/api/courses'){

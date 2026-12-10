@@ -39,17 +39,17 @@ function PrimaryCoefficients({subjects, weights, onSave}){
  </section>;
 }
 export default function Admin(){
- const [data,set]=useState({rooms:[],subjects:[],users:[]}),[tab,view]=useState("Comptes"),[form,show]=useState(null),[role,choose]=useState("student"),[subject,teach]=useState(""),[q,search]=useState(""),[type,filter]=useState(""),[status,msg]=useState(""),[busy,wait]=useState(false);
+ const [data,set]=useState({rooms:[],subjects:[],users:[]}),[tab,view]=useState("Comptes"),[form,show]=useState(null),[role,choose]=useState("student"),[assignments,teach]=useState({}),[q,search]=useState(""),[type,filter]=useState(""),[status,msg]=useState(""),[busy,wait]=useState(false);
  const {rooms,users,subjects,weights=[]}=data;
  const students=users.filter(u=>u.role==="student");
  const title=id=>subjects.find(x=>x.id===id)?.name;
  const group=id=>rooms.find(c=>c.id===id)?.name||"Sans classe";
  async function load(){set(await api("admin"))}
  useEffect(()=>{load().catch(e=>msg(e.message))},[]);
- function start(action,item={}){msg("");choose(item.role||"student");teach(item.subject||"");show({...item,action})}
+ function start(action,item={}){msg("");choose(item.role||"student");teach(Object.fromEntries((item.teachingAssignments||[]).map(entry=>[entry.subject,entry.classes])));show({...item,action})}
  async function submit(e){
   e.preventDefault();const fields=new FormData(e.currentTarget);
-  const body={...Object.fromEntries(fields),action:form.action,id:form.id,role,items:fields.getAll("items"),classes:fields.getAll("classes"),children:fields.getAll("children"),pending:fields.has("pending")};
+  const body={...Object.fromEntries(fields),action:form.action,id:form.id,role,items:fields.getAll("items"),teachingAssignments:Object.entries(assignments).map(([subject,classes])=>({subject,classes})),children:fields.getAll("children"),pending:fields.has("pending")};
   wait(true);msg("");
   try{await api(form.action==="new"?"users":"admin",body);await load();show(null);msg("Enregistré avec succès.");search("");filter("")}catch(e){msg(e.message)}finally{wait(false)}
  }
@@ -63,7 +63,7 @@ export default function Admin(){
  {tab==="Comptes"&&<><div className="adminbar"><input type="search" placeholder="Nom ou identifiant…" aria-label="Rechercher un compte" value={q} onChange={e=>search(e.target.value)}/><select aria-label="Filtrer les rôles" value={type} onChange={e=>filter(e.target.value)}><option value="">Tous les rôles</option>{Object.entries(roles).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></div>
  {!rooms.length&&<p className="notice">Commence par créer une classe et choisir ses matières dans Classes.</p>}
  {!results.length&&<p>Aucun compte trouvé.</p>}
- {results.map(u=><div className="roster" key={u.id}><span className="avatar">{u.name[0]}</span><div><b>{u.name}</b><small>{u.email}</small></div><div>{roles[u.role]}<small>{u.role==="student"?group(u.classId):u.role==="teacher"?[title(u.subject),...u.classes?.map(group)||[]].filter(Boolean).join(" · ")||"À affecter":students.filter(x=>(u.children||[u.child]).includes(x.id)).map(x=>x.name).join(" · ")}</small></div><span className={"chip "+(!u.active?"selected":"")}>{u.active?"Actif":"À activer"}</span>{u.role!=="admin"&&<button className="text-link" onClick={()=>start("edit",u)}>Modifier ↗</button>}</div>)}</>}
+ {results.map(u=><div className="roster" key={u.id}><span className="avatar">{u.name[0]}</span><div><b>{u.name}</b><small>{u.email}</small></div><div>{roles[u.role]}<small>{u.role==="student"?group(u.classId):u.role==="teacher"?u.teachingAssignments?.map(entry=>title(entry.subject)+" · "+entry.classes.map(group).join(", ")).join(" / ")||"À affecter":students.filter(x=>(u.children||[u.child]).includes(x.id)).map(x=>x.name).join(" · ")}</small></div><span className={"chip "+(!u.active?"selected":"")}>{u.active?"Actif":"À activer"}</span>{u.role!=="admin"&&<button className="text-link" onClick={()=>start("edit",u)}>Modifier ↗</button>}</div>)}</>}
  {tab==="Classes"&&<div className="class-grid">{!rooms.length&&<p>Crée ta première classe pour y inscrire les élèves.</p>}{rooms.map(c=><article key={c.id} className="aside-box"><span className="eyebrow">{c.level}AP · {students.filter(u=>u.classId===c.id).length} élève(s)</span><h2>{c.name}</h2><p>{c.items.map(title).join(" · ")}</p><div className="adminbar"><button className="btn" onClick={()=>start("new",{classId:c.id})}>＋ Élève</button><button className="text-link" onClick={()=>start("room",c)}>Modifier la classe</button></div></article>)}</div>}
  {tab==="Matières"&&<div className="subject-grid">{subjects.map(s=><div key={s.id} style={{background:s.color}}><b>{s.name}</b><small>{s.id.startsWith("extra")?"Personnalisée":"Préinstallée"} · {rooms.filter(c=>c.items.includes(s.id)).length} classe(s)</small></div>)}</div>}
  {tab==="Coefficients"&&<PrimaryCoefficients {...{subjects,weights}} onSave={load}/>}
@@ -75,7 +75,29 @@ export default function Admin(){
  {role==="parent"&&<fieldset><legend>Élèves suivis</legend>{students.map(u=><label key={u.id}>
    <input type="checkbox" name="children" value={u.id} defaultChecked={(form.children||[form.child]).includes(u.id)}/>{u.name} · {group(u.classId)}
   </label>)}{!students.length&&<p>Crée d’abord un compte élève.</p>}</fieldset>}
- {role==="teacher"&&<><label>Matière enseignée<select required name="subject" value={subject} onChange={e=>teach(e.target.value)}><option value="">Choisir une matière</option>{subjects.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label><fieldset key={subject}><legend>Classes enseignées</legend>{rooms.filter(c=>c.items.includes(subject)).map(c=><label key={c.id}><input type="checkbox" name="classes" value={c.id} defaultChecked={form.classes?.includes(c.id)}/>{c.name}</label>)}{!rooms.some(c=>c.items.includes(subject))&&<small>Choisis une matière attribuée à une classe.</small>}</fieldset></>}
+ {role==="teacher"&&<>
+  <fieldset><legend>Matières enseignées</legend>{subjects.map(s=><label key={s.id}>
+   <input type="checkbox" checked={Object.hasOwn(assignments,s.id)} onChange={event=>{
+    const checked=event.target.checked;
+    teach(current=>{
+     const next={...current};
+     if(checked)next[s.id]=[];
+     else delete next[s.id];
+     return next;
+    });
+   }}/>{s.name}
+  </label>)}</fieldset>
+  {subjects.filter(s=>Object.hasOwn(assignments,s.id)).map(s=><fieldset key={s.id}>
+   <legend>Classes enseignées en {s.name}</legend>
+   {rooms.filter(c=>c.items.includes(s.id)).map(c=><label key={c.id}>
+    <input type="checkbox" checked={assignments[s.id].includes(c.id)} onChange={event=>{
+     const checked=event.target.checked;
+     teach(current=>({...current,[s.id]:checked?[...current[s.id],c.id]:current[s.id].filter(id=>id!==c.id)}));
+    }}/>{c.name} · {c.level}AP
+   </label>)}
+   {!rooms.some(c=>c.items.includes(s.id))&&<p>Aucune classe ne propose cette matière.</p>}
+  </fieldset>)}
+ </>}
  {role!=="admin"&&<label><input type="checkbox" name="pending" defaultChecked={form.active===false}/> Activation à confirmer</label>}</>}
  {status&&<p role="alert">{status}</p>}<div className="adminbar"><button type="button" className="btn" onClick={()=>{show(null);msg("")}}>Annuler</button><button className="btn primary" disabled={busy}>{form.id?"Enregistrer":titles[form.action]}</button></div>
  </form></Modal>}

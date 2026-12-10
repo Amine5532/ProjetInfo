@@ -39,13 +39,14 @@ export function helpRequests(db, school) {
     );
   `);
 
-  const scope = 'r.subject=? AND r.class_id IN (SELECT value FROM json_each(?))';
+  const scope = `EXISTS (SELECT 1 FROM json_each(?) AS assignment
+    WHERE json_extract(assignment.value,'$.id')=r.class_id AND json_extract(assignment.value,'$.subject')=r.subject)`;
   const insertRequest = db.prepare(`
     INSERT INTO help_requests (parent_id,submission_id,student_id,class_id,subject,availability,description,created_at)
     VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(parent_id,submission_id) DO NOTHING
   `);
   const teacherRequests = db.prepare(`
-    SELECT r.id,r.availability,r.description,r.created_at AS createdAt,c.name AS className,
+    SELECT r.id,r.subject,r.availability,r.description,r.created_at AS createdAt,c.name AS className,
       u.name AS studentName,(read.request_id IS NOT NULL) AS seen
     FROM help_requests r JOIN classrooms c ON c.id=r.class_id JOIN users u ON u.id=r.student_id
     LEFT JOIN help_request_reads read ON read.request_id=r.id AND read.teacher_id=?
@@ -84,14 +85,12 @@ export function helpRequests(db, school) {
     }
 
     if (user.role !== 'teacher') return send(403, { error: 'Accès réservé aux parents et aux professeurs concernés.' });
-    const assignment = school.info(user.id);
-    const subject = school.context(user).subjects.find(({ id }) => id === assignment.subject);
-    const classroomIds = school.rooms().filter(room => assignment.classes?.includes(room.id) && room.items.includes(subject?.id))
-      .map(({ id }) => id);
-    const args = [subject?.id ?? '', JSON.stringify(classroomIds)];
+    const scopes = school.teachingScopes(user);
+    const args = [JSON.stringify(scopes)];
+    const names = new Map(scopes.map(scope=>[scope.subject,scope.subjectName]));
     if (route === '/api/help-requests' && req.method === 'GET') {
       const rows = teacherRequests.all(user.id, ...args).map(row => ({
-        ...row, subjectName: subject.name, availability: JSON.parse(row.availability)
+        ...row, subjectName: names.get(row.subject), availability: JSON.parse(row.availability)
       }));
       return send(200, { rows });
     }

@@ -28,7 +28,7 @@ function TeacherHome({ user, directory, error, navigate }) {
   for (const student of directory?.students ?? []) {
     counts.set(student.classId, (counts.get(student.classId) ?? 0) + 1);
   }
-  const subjects = [...new Set(classes.map(room => room.subjectName))];
+  const subjects = [...new Set((directory?.scopes ?? classes).map(room => room.subjectName))];
   return <>
     <section className="semester-hero teacher-hero">
       <div>
@@ -156,7 +156,7 @@ function StepEditor({ room, editor, onSave, onClose }) {
     setError("");
     const form = new FormData(event.currentTarget);
     const payload = {
-      classId: room.id, parentId: chapter?.id ?? null, id: item?.id, title, content, quiz,
+      classId: room.id, subjectId: room.subject, parentId: chapter?.id ?? null, id: item?.id, title, content, quiz,
       group: Number(form.get("group")), remove: form.getAll("remove")
     };
     const request = new FormData();
@@ -199,7 +199,7 @@ function StepEditor({ room, editor, onSave, onClose }) {
           </div>)}
         </fieldset>}
         <QuizEditor quiz={quiz} onChange={setQuiz} onGenerating={setGenerating}
-          generationContext={() => ({ classId:room.id, title, content:[content, chapterText].filter(Boolean).join("\n\n") })}/>
+          generationContext={() => ({ classId:room.id, subjectId:room.subject, title, content:[content, chapterText].filter(Boolean).join("\n\n") })}/>
       </fieldset>
       {error && <p role="alert">{error}</p>}
       <div className="teacher-toolbar">
@@ -238,18 +238,19 @@ function CourseQuickAction({ action, chapters, onChoose, onClose }) {
 }
 
 function CoursePlanner({ classes, initialAction }) {
-  const [classId, setClassId] = useState(classes[0]?.id ?? null);
+  const keyOf = item => item.id + "/" + item.subject;
+  const [scopeId, setScopeId] = useState(classes[0] ? keyOf(classes[0]) : "");
   const [quickAction, setQuickAction] = useState(initialAction);
   const [chapters, setChapters] = useState(null);
   const [openChapter, setOpenChapter] = useState(null);
   const [editor, setEditor] = useState(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const room = classes.find(item => item.id === classId);
+  const room = classes.find(item => keyOf(item) === scopeId);
   useEffect(() => {
     if (!room) return;
     let active = true;
-    api("teacher/path?classId=" + room.id).then(result => {
+    api("teacher/path?" + new URLSearchParams({classId:room.id,subjectId:room.subject})).then(result => {
       if (active) setChapters(result.chapters);
     }).catch(e => {
       if (active) setError(e.message);
@@ -261,7 +262,7 @@ function CoursePlanner({ classes, initialAction }) {
     setBusy(true);
     setError("");
     try {
-      const data = await api("teacher/path", { classId, ...payload });
+      const data = await api("teacher/path", { classId:room.id, subjectId:room.subject, ...payload });
       setChapters(data.chapters);
     } catch (e) {
       setError(e.message);
@@ -293,9 +294,10 @@ function CoursePlanner({ classes, initialAction }) {
       <p>Placez dans la même étape les cours qui peuvent être suivis en parallèle. L’étape suivante s’ouvre quand tous les cours de l’étape sont validés.</p></div>
     </div>
     <div className="teacher-toolbar">
-      <label>Classe <select value={classId} disabled={!!editor || busy} onChange={event => {
-        setChapters(null); setError(""); setOpenChapter(null); setClassId(Number(event.target.value));
-      }}>{classes.map(item => <option key={item.id} value={item.id}>{item.name} · {item.subjectName}</option>)}</select></label>
+      <label>Classe et matière <select value={scopeId} disabled={!!editor || busy} onChange={event => {
+        if (scopeId === event.target.value) return;
+        setChapters(null); setError(""); setOpenChapter(null); setScopeId(event.target.value);
+      }}>{classes.map(item => <option key={keyOf(item)} value={keyOf(item)}>{item.name} · {item.subjectName}</option>)}</select></label>
       <button className="btn primary" disabled={!chapters || !!editor || busy} onClick={() => setEditor({})}>Ajouter un chapitre</button>
     </div>
     {error && <p role="alert">{error}</p>}
@@ -367,7 +369,7 @@ function ReplacementEditor({ failure, onSave, onClose }) {
     setError("");
     try {
       const data = await api("teacher/replacement", {
-        classId:failure.classId, stepId:failure.stepId, studentId:failure.studentId, failedAt:failure.failedAt, quiz
+        classId:failure.classId, subjectId:failure.subjectId, stepId:failure.stepId, studentId:failure.studentId, failedAt:failure.failedAt, quiz
       });
       onSave(data.failures);
     } catch (e) {
@@ -382,7 +384,7 @@ function ReplacementEditor({ failure, onSave, onClose }) {
       <fieldset disabled={busy}>
         <label>Contenu pédagogique à évaluer<textarea value={content} maxLength={10000} rows={4}
           onChange={event => setContent(event.target.value)}/></label>
-        <QuizEditor quiz={quiz} onChange={setQuiz} onGenerating={setGenerating} generationContext={() => ({classId:failure.classId,title:failure.title,content})}/>
+        <QuizEditor quiz={quiz} onChange={setQuiz} onGenerating={setGenerating} generationContext={() => ({classId:failure.classId,subjectId:failure.subjectId,title:failure.title,content})}/>
       </fieldset>
       {error && <p role="alert">{error}</p>}
       <div className="teacher-toolbar">
@@ -408,7 +410,7 @@ function Evaluations() {
   }, []);
   const groups = new Map();
   for (const failure of failures ?? []) {
-    const key = failure.classId + "/" + failure.stepId;
+    const key = failure.classId + "/" + failure.subjectId + "/" + failure.stepId;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(failure);
   }
@@ -474,13 +476,13 @@ export default function Teacher({ user, onLogout }) {
     <main className="shell teacher-space">
       {page === "home" && <TeacherHome {...{user, directory, error, navigate}}/>}
       {page === "evaluations" && <Evaluations/>}
-      {page === "books" && <Books/>}
+      {page === "books" && <Books teacher classes={directory?.classes ?? []}/>}
       {page === "notes" && <PublishGrade/>}
       {page === "requests" && <TeacherRequests inbox={requests} selection={destination}/>}
       {["courses", "classes"].includes(page) && (error ? <p role="alert">{error}</p>
         : !directory ? <p role="status">Chargement des classes…</p>
         : page === "courses" ? <CoursePlanner key={destination?.courseAction ?? "courses"}
-          classes={directory.classes} initialAction={destination?.courseAction}/>
+          classes={directory.scopes} initialAction={destination?.courseAction}/>
           : <TeacherClasses key={destination?.classId ?? "classes"} directory={directory} initialClassId={destination?.classId}/>)}
     </main>
     {account && <Modal id="teacher-account" onClose={() => setAccount(false)}>
