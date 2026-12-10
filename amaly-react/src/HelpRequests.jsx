@@ -6,7 +6,7 @@ const blankAvailability = id => ({ id, kind: "day", start: "", end: "" });
 const calendarDate = new Intl.DateTimeFormat("fr-FR", { dateStyle: "long", timeZone: "UTC" });
 const formatDate = value => calendarDate.format(new Date(value + "T00:00:00Z"));
 
-export function HelpRequestForm() {
+export function HelpRequestForm({ childId }) {
   const fieldId = useId();
   const [context, setContext] = useState(null);
   const [subject, setSubject] = useState("");
@@ -20,13 +20,13 @@ export function HelpRequestForm() {
 
   useEffect(() => {
     let active = true;
-    api("help-requests").then(data => {
+    api("help-requests" + (childId == null ? "" : "?childId=" + childId)).then(data => {
       if (active) setContext(data);
     }).catch(e => {
       if (active) setError(e.message);
     });
     return () => { active = false; };
-  }, []);
+  }, [childId]);
 
   function updateSlot(id, patch) {
     setSlots(current => current.map(slot => slot.id === id ? { ...slot, ...patch } : slot));
@@ -41,6 +41,7 @@ export function HelpRequestForm() {
       submissionId.current ??= crypto.randomUUID();
       await api("help-requests", {
         submissionId: submissionId.current,
+        childId,
         subject,
         description,
         availability: slots.map(({ kind, start, end }) => kind === "range" ? { kind, start, end } : { kind, start })

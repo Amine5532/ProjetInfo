@@ -40,7 +40,6 @@ export function helpRequests(db, school) {
   `);
 
   const scope = 'r.subject=? AND r.class_id IN (SELECT value FROM json_each(?))';
-  const parentChild = db.prepare("SELECT id,name,role FROM users WHERE id=? AND role='student'");
   const insertRequest = db.prepare(`
     INSERT INTO help_requests (parent_id,submission_id,student_id,class_id,subject,availability,description,created_at)
     VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(parent_id,submission_id) DO NOTHING
@@ -57,8 +56,11 @@ export function helpRequests(db, school) {
 
   return function handle({ user, route, req, send, body }) {
     if (route === '/api/help-requests' && user.role === 'parent') {
-      const childId = school.info(user.id).child;
-      const child = Number.isInteger(childId) ? parentChild.get(childId) : null;
+      const children = school.childrenOf(user.id);
+      const params = new URLSearchParams(req.url.split('?')[1]);
+      const requested = req.method === 'GET' ? params.get('childId') : body?.childId;
+      const child = requested == null ? children[0] : children.find(item => item.id === Number(requested));
+      if (requested != null && !child) return send(404, { error: 'Élève introuvable.' });
       const room = child && school.room(child.id);
       const subjects = room ? school.context(child).subjects.map(({ id, name }) => ({ id, name })) : [];
       if (req.method === 'GET') return send(200, { childName: child?.name ?? null, subjects });

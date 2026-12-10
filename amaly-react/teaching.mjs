@@ -89,12 +89,22 @@ export function teaching(db, school, config) {
       step_id TEXT NOT NULL, kind TEXT NOT NULL, mime TEXT NOT NULL,
       name TEXT NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY(step_id, kind)
     );
+    CREATE TABLE IF NOT EXISTS quiz_results (
+      id INTEGER PRIMARY KEY, student INTEGER NOT NULL, class_id INTEGER NOT NULL,
+      subject TEXT NOT NULL, step_id TEXT NOT NULL, score REAL NOT NULL,
+      passed INTEGER NOT NULL, taken_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS quiz_results_by_student ON quiz_results(student,class_id,id);
     CREATE TABLE IF NOT EXISTS teaching_failures (
       student INTEGER NOT NULL, class_id INTEGER NOT NULL, subject TEXT NOT NULL, step_id TEXT NOT NULL,
       score REAL NOT NULL, failed_at INTEGER NOT NULL, quiz_version TEXT NOT NULL, replacement TEXT,
       PRIMARY KEY(student, class_id, subject, step_id)
     );
   `);
+
+  const insertResult = db.prepare(
+    'INSERT INTO quiz_results(student,class_id,subject,step_id,score,passed,taken_at) VALUES(?,?,?,?,?,?,?)'
+  );
 
   function assignedClasses(user) {
     const assignment = school.info(user.id);
@@ -251,7 +261,7 @@ export function teaching(db, school, config) {
       .run(JSON.stringify(quiz), body.studentId, room.id, room.subject, body.stepId);
   }
 
-  function takeQuiz(user, req, params, body, send) {
+  function takeQuiz(user, req, params, body, send, onChapterValidated) {
     requireState(user.role === 'student', 403, 'Fonction réservée aux élèves.');
     requireState(['GET', 'POST'].includes(req.method), 405, 'Méthode refusée.');
     const { subjectId, stepId } = req.method === 'GET' ? Object.fromEntries(params) : body;
@@ -282,24 +292,35 @@ export function teaching(db, school, config) {
     requireState(body.version === version, 409, 'Le quiz a changé. Ferme-le puis rouvre-le.');
     const score = quizScore(quiz, body.answers);
     requireState(score !== null, 400, 'Réponds à toutes les questions du quiz.');
-    if (score <= quizThresholds[step.kind]) {
-      const failedAt = Date.now();
-      db.prepare('INSERT OR REPLACE INTO teaching_failures VALUES (?,?,?,?,?,?,?,NULL)')
-        .run(user.id, classId, subjectId, stepId, score, failedAt, fingerprint);
-      return send(200, { score, passed: false, attempt: { score, retryAt: failedAt + week, replacement: false } });
-    }
+    const passed = score > quizThresholds[step.kind];
+    const takenAt = Date.now();
     const previous = Array.isArray(tracking[step.field]) ? tracking[step.field] : [];
     const updated = { ...tracking, [step.field]: [...previous, stepId] };
-    db.exec('BEGIN');
+    const updatedProfile = JSON.stringify({ ...profile, courseTracking: { ...profile.courseTracking, [subjectId]: updated } });
+    db.exec('BEGIN IMMEDIATE');
     try {
-      db.prepare('UPDATE users SET profile=? WHERE id=?')
-        .run(JSON.stringify({ ...profile, courseTracking: { ...profile.courseTracking, [subjectId]: updated } }), user.id);
-      db.prepare('DELETE FROM teaching_failures WHERE student=? AND class_id=? AND subject=? AND step_id=?')
-        .run(user.id, classId, subjectId, stepId);
+      insertResult.run(user.id, classId, subjectId, stepId, score, Number(passed), takenAt);
+      if (passed) {
+        db.prepare('UPDATE users SET profile=? WHERE id=?')
+          .run(updatedProfile, user.id);
+        db.prepare('DELETE FROM teaching_failures WHERE student=? AND class_id=? AND subject=? AND step_id=?')
+          .run(user.id, classId, subjectId, stepId);
+      } else {
+        db.prepare('INSERT OR REPLACE INTO teaching_failures VALUES (?,?,?,?,?,?,?,NULL)')
+          .run(user.id, classId, subjectId, stepId, score, takenAt, fingerprint);
+      }
       db.exec('COMMIT');
     } catch (error) {
       db.exec('ROLLBACK');
       throw error;
+    }
+    if (!passed) return send(200, { score, passed, attempt: { score, retryAt: takenAt + week, replacement: false } });
+    if (step.kind === 'chapter' && onChapterValidated) {
+      try {
+        onChapterValidated({...user,profile:updatedProfile});
+      } catch (error) {
+        console.error('Bulletin en attente de recalcul :',error.message);
+      }
     }
     return send(200, { score, passed: true, tracking: updated });
   }
@@ -366,10 +387,11 @@ export function teaching(db, school, config) {
   }
 
   return {
-    async handle({ user, route, req, res, send, body, files }) {
+    studentPath,
+    async handle({ user, route, req, res, send, body, files, onChapterValidated }) {
       const params = new URLSearchParams(req.url.split('?')[1]);
       try {
-        if (route === '/api/path-quiz') return takeQuiz(user, req, params, body, send);
+        if (route === '/api/path-quiz') return takeQuiz(user, req, params, body, send, onChapterValidated);
         if (route.startsWith('/api/teaching-file/')) return serveFile(user, route, req, res, send);
         if (route === '/api/student-paths' || route === '/api/student-lesson') {
           requireState(user.role === 'student', 403, 'Fonction réservée aux élèves.');

@@ -2,6 +2,7 @@ import {school} from './school.mjs';
 import {template, askOpenRouter} from './openrouter.mjs';
 import {teaching, readTeachingBody} from './teaching.mjs';
 import {helpRequests} from './help-requests.mjs';
+import {parentWorkspace} from './parent-workspace.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
@@ -29,6 +30,7 @@ export default function backend(root) {
  const schoolDB=school(db);
  const coursework=teaching(db,schoolDB,config);
  const handleHelpRequests=helpRequests(db,schoolDB);
+ const family=parentWorkspace(db,schoolDB,coursework.studentPath);
  const hash=(password,salt)=>scryptSync(password,salt,64);
  const count=()=>db.prepare('SELECT count(*) n FROM users').get().n;
  const safe=u=>({id:u.id,name:u.name,role:u.role,email:u.email,school:schoolDB.context(u)});
@@ -64,6 +66,7 @@ export default function backend(root) {
  if(user.role!=='admin')return send(403,{error:'Accès administrateur requis.'});
  try{return send(200,schoolDB.admin(body))}catch(e){return send(400,{error:e.message})}
  }
+ if (route==='/api/parent-overview')return family.handle({user,req,send});
  if (route==='/api/help-requests'||route==='/api/help-requests/read') {
   return handleHelpRequests({user,route,req,send,body});
  }
@@ -107,7 +110,7 @@ export default function backend(root) {
    try { ({body,files}=await readTeachingBody(req)); }
    catch(error) { return send(error.status||400,{error:error.status?error.message:'Données du formulaire invalides.'}); }
   }
-  return await coursework.handle({user,route,req,res,send,body:body||{},files});
+  return await coursework.handle({user,route,req,res,send,body:body||{},files,onChapterValidated:family.record});
  }
  if(route==='/api/courses'){
  if(req.method==='POST'){if(!['admin','teacher'].includes(user.role))return send(403,{error:'Accès professeur requis.'});if(!body.title||!body.content)return send(400,{error:'Titre et contenu requis.'});db.prepare('INSERT INTO courses(title,content,grade) VALUES(?,?,?)').run(String(body.title).slice(0,150),String(body.content).slice(0,15000),'CE2');}
