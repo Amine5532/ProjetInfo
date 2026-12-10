@@ -1,0 +1,25 @@
+AMALY — connexion et IA locale
+
+1. Fermer l'ancienne fenêtre du serveur, puis double-cliquer Lancer-AMALY.cmd.
+2. Créer le premier compte administrateur sur la page d'accueil.
+3. Se connecter comme administrateur et créer les comptes élèves/professeurs/parents.
+4. Remplir OPENROUTER_API_KEY dans le fichier voisin : ../amaly-local-data/cles-api.txt.
+   ASSISTANT_MODEL et QUIZ_MODEL doivent contenir les identifiants OpenRouter choisis.
+   ASSISTANT_API_KEY et QUIZ_API_KEY permettent deux clés distinctes ; sinon la clé commune est utilisée.
+   Aucun modèle n’est choisi automatiquement. Les anciennes variables OPENAI sont ignorées. La clé est lue à chaque demande, sans redémarrage.
+5. Se connecter avec un compte élève pour utiliser Amal depuis l'accueil.
+6. Pour les quiz : un professeur ou administrateur enregistre d'abord un titre et un texte
+   pédagogique dans son espace. L'élève choisit ce support en bas de Mes cours.
+
+Les comptes, sessions et progressions sont dans ../amaly-local-data/amaly.sqlite.
+Les mots de passe sont hachés avec sel. Les clés restent côté serveur.
+Ne partager ni ce dossier de données, ni les clés. Aucune modification envoyée sur GitHub.
+L'IA transmet au fournisseur la question, le niveau et le contexte de progression,
+ou le texte du cours pour les quiz. Pas de nom, e-mail ou dossier médical envoyé par le serveur.
+Des frais API peuvent s'appliquer. Les réponses IA et corrections doivent être vérifiées.
+
+Limites de cette première version : CE2 unique ; pas encore d'affectation multi-classes,
+de récupération de mot de passe, ni de suivi parental. Les quiz sont textuels avec
+correction, sans notation automatique. Les supports textuels pour quiz sont séparés
+des futurs dépôts PDF/vidéo. Cette version est destinée à un usage local, pas à une
+mise en ligne publique. Les requêtes IA réelles restent à tester avec votre clé.
