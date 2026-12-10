@@ -28,7 +28,7 @@ function OverviewCards({overview, child, navigate}) {
     ["Chapitres validés",chapters.filter(unit=>unit.done).length,chapters.length],
     ["Étapes à reprendre",units.filter(unit=>!unit.done && unit.result && !unit.result.passed).length]
   ];
-  return <section id="parent-suivi" className="aside-box parent-summary">
+  return <section className="aside-box">
     {child && <div className="parent-child">
       <span className="avatar" aria-hidden="true">{child.name[0]}</span>
       <div><h3>{child.name}</h3><p>{child.classroom}</p></div>
@@ -56,9 +56,8 @@ function ParentHome({overview,child,navigate}) {
     </section>
     <h2>Accès rapides</h2>
     <div className="parent-shortcuts">
-      {[["home","Accueil"],["notes","Notes"],["progress","Progrès"]].map(([id,label])=>
-        <button className="path-step current" key={id} onClick={()=>id==="home"
-          ? document.getElementById("parent-suivi")?.scrollIntoView({block:"start"}) : navigate(id)}>
+      {[["notes","Notes"],["progress","Progrès"],["report","Bulletin"]].map(([id,label])=>
+        <button className="path-step current" key={id} onClick={()=>navigate(id)}>
           <strong>{label}</strong><span aria-hidden="true">→</span>
         </button>)}
     </div>

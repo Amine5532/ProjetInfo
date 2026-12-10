@@ -6,7 +6,6 @@ main.shell.parent-space { padding-block: 2rem 4rem; }
 }
 .parent-shortcuts .path-step { margin-top: 0; justify-content: space-between; }
 .parent-summary-title { margin-top: 2rem; }
-.parent-summary { scroll-margin-block: 1rem; }
 .parent-child { display: flex; gap: .75rem; align-items: center; }
 .parent-child h3, .parent-child p { margin: 0; }
 .parent-counters { margin-block: 1rem; }
